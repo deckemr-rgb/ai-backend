@@ -141,6 +141,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             async def load_model() -> None:
                 async with transcribe_slot:
+                    if llm is not None:
+                        # Qwen dan Whisper bergantian di VRAM 8 GB; prime LLM lebih dulu
+                        # lalu muat Whisper untuk transkripsi berikutnya.
+                        await asyncio.to_thread(stt.unload)
+                        with suppress(LLMError):
+                            await asyncio.to_thread(llm.prime)
                     await asyncio.to_thread(stt.warmup)
 
             tasks.add_task(load_model)

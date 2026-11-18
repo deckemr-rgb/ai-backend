@@ -107,6 +107,16 @@ class OllamaClient:
         self.request("/api/generate", {"model": self.model, "keep_alive": 0, "stream": False}, 10)
         self.state = "unloaded"
 
+    def prime(self) -> None:
+        # Muat lalu lepas model sekali agar bobot masuk cache berkas sistem operasi.
+        # Analisis pertama setelah warmup tidak lagi membaca bobot dari disk dingin.
+        self.request(
+            "/api/generate",
+            {"model": self.model, "prompt": "", "keep_alive": 0, "stream": False},
+            MODEL_REQUEST_SECONDS,
+        )
+        self.state = "unloaded"
+
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         response = self.request(
             "/api/embed", {"model": self.model, "input": list(texts), "keep_alive": 0}, 30

@@ -308,3 +308,22 @@ def test_prompt_v2_selectable() -> None:
         prompt_name="v2",
     )
     assert result.prompt_version == PROMPT_VERSIONS["v2"] != PROMPT_VERSIONS["v1"]
+
+
+def test_llm_prime_loads_and_releases_model() -> None:
+    from app.core.llm import OllamaClient
+
+    calls: list[tuple[str, dict[str, Any] | None]] = []
+    client = OllamaClient("http://127.0.0.1:11434", "fiktif")
+
+    def record(path: str, payload: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
+        calls.append((path, payload))
+        return {}
+
+    client.request = record  # type: ignore[method-assign]
+    client.state = "loaded"
+    client.prime()
+    assert calls == [
+        ("/api/generate", {"model": "fiktif", "prompt": "", "keep_alive": 0, "stream": False})
+    ]
+    assert str(client.state) == "unloaded"
