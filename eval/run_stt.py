@@ -9,20 +9,15 @@ from pathlib import Path
 from threading import Event, Thread
 from time import perf_counter
 
+from rapidfuzz.distance import Levenshtein
+
 from app.config import Settings
 from app.core.stt import STTEngine
 
 
 def edit_distance(reference: Sequence[str], hypothesis: Sequence[str]) -> int:
-    previous = list(range(len(hypothesis) + 1))
-    for row, expected in enumerate(reference, 1):
-        current = [row]
-        for col, actual in enumerate(hypothesis, 1):
-            current.append(
-                min(previous[col] + 1, current[-1] + 1, previous[col - 1] + (expected != actual))
-            )
-        previous = current
-    return previous[-1]
+    # Levenshtein biaya satuan; implementasi C rapidfuzz setara dengan DP sebelumnya.
+    return int(Levenshtein.distance(reference, hypothesis))
 
 
 def words(text: str) -> list[str]:
