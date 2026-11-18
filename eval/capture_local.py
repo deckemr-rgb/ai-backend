@@ -19,7 +19,7 @@ from app.api.schemas import (
     TranscribeResult,
 )
 from app.config import Settings
-from eval.run_eval import GoldCase, Observation, require_reviewed
+from eval.run_eval import Observation, load_gold, require_reviewed
 from eval.run_stt import gpu_memory
 
 
@@ -140,7 +140,7 @@ def main() -> None:
     parser.add_argument("--reviewed", action="store_true")
     parser.add_argument("--sample-gpu", action="store_true")
     args = parser.parse_args()
-    gold = TypeAdapter(list[GoldCase]).validate_json(args.gold.read_bytes())
+    gold = load_gold(args.gold)
     if args.reviewed:
         require_reviewed(gold)
     recordings = TypeAdapter(list[Recording]).validate_json(args.recordings.read_bytes())

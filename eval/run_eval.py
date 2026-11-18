@@ -6,7 +6,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Literal
 
-from pydantic import Field, TypeAdapter
+from pydantic import Field, TypeAdapter, field_validator
 from rapidfuzz.fuzz import ratio
 
 from app.api.schemas import (
@@ -38,7 +38,7 @@ class GoldCode(Contract):
 
 class GoldCase(Contract):
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
-    specialty: Literal["penyakit_dalam", "anak", "saraf_jantung"]
+    specialty: Literal["penyakit_dalam", "anak", "saraf"]
     transcript: str = Field(min_length=1)
     duration_seconds: float = Field(gt=0)
     consent_id: str = ""
@@ -47,6 +47,19 @@ class GoldCase(Contract):
     items: list[GoldItem]
     codes: list[GoldCode]
     omitted_mentions: list[str]
+
+    @field_validator("specialty", mode="before")
+    @classmethod
+    def legacy_specialty(cls, value: object) -> object:
+        # Nilai lama dari prompt Fase 5 diterima sebagai alias dataset saraf.
+        return "saraf" if value == "saraf_jantung" else value
+
+
+def load_gold(path: Path) -> list[GoldCase]:
+    # Berkas emas boleh berupa daftar lama atau objek dengan metadata dan `cases`.
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    rows = payload["cases"] if isinstance(payload, dict) else payload
+    return TypeAdapter(list[GoldCase]).validate_python(rows)
 
 
 class Observation(Contract):
@@ -305,7 +318,7 @@ def main() -> None:
     parser.add_argument("--thresholds", type=Path)
     parser.add_argument("--reviewed", action="store_true")
     args = parser.parse_args()
-    gold = TypeAdapter(list[GoldCase]).validate_json(args.gold.read_bytes())
+    gold = load_gold(args.gold)
     observations = (
         [fixture_observation()]
         if args.cpu_fixture
