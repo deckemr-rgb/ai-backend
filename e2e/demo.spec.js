@@ -36,8 +36,7 @@ async function stopRecording(page) {
   console.log(`WAKTU_SELESAI_KE_REVIEW_DETIK=${seconds.toFixed(1)}`);
   if (process.env.MEDVOICE_TIMING_FILE) {
     const row = { seconds, audio: process.env.MEDVOICE_FAKE_MIC_WAV, at: new Date().toISOString() };
-    appendFileSync(process.env.MEDVOICE_TIMING_FILE, JSON.stringify(row) + "
-");
+    appendFileSync(process.env.MEDVOICE_TIMING_FILE, `${JSON.stringify(row)}\n`);
   }
 }
 
