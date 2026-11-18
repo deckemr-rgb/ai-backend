@@ -38,10 +38,15 @@ from app.core.validate import (
     validate,
 )
 
-PROMPT = (Path(__file__).resolve().parents[1] / "prompts" / "extract_v1.md").read_text(
-    encoding="utf-8"
-)
-PROMPT_VERSION = sha256(PROMPT.encode()).hexdigest()
+PROMPTS = {
+    name: (Path(__file__).resolve().parents[1] / "prompts" / f"extract_{name}.md").read_text(
+        encoding="utf-8"
+    )
+    for name in ("v1", "v2")
+}
+PROMPT_VERSIONS = {name: sha256(text.encode()).hexdigest() for name, text in PROMPTS.items()}
+PROMPT = PROMPTS["v1"]
+PROMPT_VERSION = PROMPT_VERSIONS["v1"]
 SECTION: dict[ClinicalField, Section] = {
     "keluhan_utama": "S",
     "keluhan_lain": "S",
@@ -201,10 +206,10 @@ def compose_soap(items: list[Item]) -> list[SOAPSentence]:
     ]
 
 
-def manual(model: str, attempts: int) -> AnalyzeResult:
+def manual(model: str, attempts: int, version: str = PROMPT_VERSION) -> AnalyzeResult:
     return AnalyzeResult(
         model=model,
-        prompt_version=PROMPT_VERSION,
+        prompt_version=version,
         attempts=attempts,
         manual=True,
         dropped=0,
@@ -315,7 +320,9 @@ def analyze(
     model_name: str,
     *,
     budget_seconds: float = 780,
+    prompt_name: str = "v1",
 ) -> AnalyzeResult:
+    prompt, version = PROMPTS[prompt_name], PROMPT_VERSIONS[prompt_name]
     # Idempoten: transkrip yang sudah dinormalisasi oleh /transcribe tidak berubah.
     request = AnalyzeRequest(
         segments=[
@@ -351,10 +358,10 @@ def analyze(
             for attempt in range(1, 4):
                 remaining = budget_seconds - (monotonic() - started)
                 if remaining <= 0:
-                    return manual(model, attempts)
+                    return manual(model, attempts, version)
                 attempts = max(attempts, attempt)
                 try:
-                    response = generate_within(provider, PROMPT + feedback, data, schema, remaining)
+                    response = generate_within(provider, prompt + feedback, data, schema, remaining)
                     batch = Extraction.model_validate_json(response)
                 except ValidationError:
                     feedback = "\nRespons sebelumnya gagal validasi. Kembalikan objek sesuai skema."
@@ -367,9 +374,9 @@ def analyze(
                     candidates.extend(reanchor(item, quotes, segments) for item in batch.items)
                     break
             else:
-                return manual(model, attempts)
+                return manual(model, attempts, version)
     except (LLMError, AnalysisTimeout):
-        return manual(model, attempts)
+        return manual(model, attempts, version)
     finally:
         try:
             provider.unload()
@@ -390,7 +397,7 @@ def analyze(
     transcript_words = sum(len(normalize(segment.text).split()) for segment in request.segments)
     return AnalyzeResult(
         model=model,
-        prompt_version=PROMPT_VERSION,
+        prompt_version=version,
         attempts=attempts,
         manual=False,
         dropped=dropped,

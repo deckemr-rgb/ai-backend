@@ -9,7 +9,7 @@ from pydantic import TypeAdapter
 
 from app.api.schemas import AnalyzeRequest, AnalyzeResult, AnalyzeSegment, ClinicalField, Contract
 from app.config import Settings
-from app.core.analyze import PROMPT_VERSION
+from app.core.analyze import PROMPT_VERSIONS
 from app.core.validate import UNSUPPORTED_FACTS, normalize, omissions
 
 
@@ -130,7 +130,7 @@ def main() -> None:
                 not result.manual
                 and evidence_is_linked
                 and evidenced_count > 0
-                and result.prompt_version == PROMPT_VERSION
+                and result.prompt_version in PROMPT_VERSIONS.values()
                 and quotes_valid
                 and speaker_valid
                 and detected_probe

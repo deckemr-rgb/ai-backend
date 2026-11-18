@@ -6,11 +6,12 @@ param(
     [string[]]$Splits = @('train', 'validation'),
     [string[]]$Ids = @(),
     [ValidateSet('large-v3-turbo', 'large-v3')][string]$SttModel = 'large-v3-turbo',
+    [ValidateSet('v1', 'v2')][string]$ExtractPrompt = 'v1',
     [string]$RuntimeRoot = 'D:\MedVoice-Tools',
     [switch]$Restart
 )
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'eval-ai-up.ps1') -RuntimeRoot $RuntimeRoot -SttModel $SttModel -Restart:$Restart
+. (Join-Path $PSScriptRoot 'eval-ai-up.ps1') -RuntimeRoot $RuntimeRoot -SttModel $SttModel -ExtractPrompt $ExtractPrompt -Restart:$Restart
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     $arguments = @('run', '--locked', '--extra', 'stt', 'python', '-m', 'eval.run_eval30',

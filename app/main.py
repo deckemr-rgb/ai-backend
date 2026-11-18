@@ -196,7 +196,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with transcribe_slot:
                 await asyncio.to_thread(stt.unload)
                 result = await asyncio.to_thread(
-                    partial(analyze_local, budget_seconds=settings.analysis_budget_seconds),
+                    partial(
+                        analyze_local,
+                        budget_seconds=settings.analysis_budget_seconds,
+                        prompt_name=settings.extract_prompt,
+                    ),
                     request,
                     llm,
                     settings.ollama_model,

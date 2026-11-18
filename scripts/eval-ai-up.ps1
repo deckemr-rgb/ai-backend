@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string]$RuntimeRoot,
     [ValidateSet('large-v3-turbo', 'large-v3')][string]$SttModel = 'large-v3-turbo',
     [ValidateRange(1024, 65535)][int]$Port = 28020,
+    [ValidateSet('v1', 'v2')][string]$ExtractPrompt = 'v1',
     [switch]$Restart
 )
 $ErrorActionPreference = 'Stop'
@@ -23,6 +24,7 @@ $env:AI_PROVIDER = 'local'
 $env:ANALYSIS_PROVIDER = 'ollama'
 $env:ALLOW_REMOTE_LLM = 'false'
 $env:STT_MODEL = $SttModel
+$env:EXTRACT_PROMPT = $ExtractPrompt
 $env:STT_MODEL_PATH = Join-Path $runtime "models-ranged/$SttModel"
 $env:STT_SCRATCH = Join-Path $runtime 'stt-tmp'
 $env:API_HOST_PORT = "$Port"
@@ -35,11 +37,20 @@ $cuda = Get-ChildItem (Join-Path $runtime 'cuda12/nvidia') -Directory |
     ForEach-Object { Join-Path $_.FullName 'bin' } | Where-Object { Test-Path -LiteralPath $_ }
 if ($env:Path -notlike "*cuda12*") { $env:Path = ($cuda -join ';') + ';' + $env:Path }
 
-function Test-EvalAi {
+# Konfigurasi proses yang berjalan dicatat per port. Perubahan model, prompt, kode
+# (commit atau berkas belum di-commit) memicu restart agar evaluasi memakai kode terbaru.
+$head = (& git -C $repo rev-parse --short HEAD).Trim()
+$dirty = [bool](& git -C $repo status --porcelain --untracked-files=no -- app)
+$wanted = "$SttModel|$ExtractPrompt|$head|dirty=$dirty"
+$configFile = Join-Path $work "ai-$Port.config"
+
+function Test-EvalAi([switch]$Reachable) {
     try {
         $health = Invoke-RestMethod "http://127.0.0.1:$Port/ai/v1/health" -TimeoutSec 3 `
             -Headers @{ 'X-AI-Service-Key' = $env:AI_SERVICE_KEY }
-        return $health.stt.model -eq $SttModel
+        if ($Reachable) { return $health.stt.model -eq $SttModel }
+        $current = if (Test-Path -LiteralPath $configFile) { (Get-Content -LiteralPath $configFile -Raw).Trim() } else { '' }
+        return $health.stt.model -eq $SttModel -and $current -eq $wanted
     } catch { return $false }
 }
 
@@ -59,9 +70,10 @@ if (-not (Test-EvalAi)) {
         -RedirectStandardOutput (Join-Path $work "ai-$Port.out.log") `
         -RedirectStandardError (Join-Path $work "ai-$Port.err.log")
     $limit = (Get-Date).AddSeconds(120)
-    while (-not (Test-EvalAi)) {
+    while (-not (Test-EvalAi -Reachable)) {
         if ((Get-Date) -gt $limit) { throw "Layanan AI evaluasi belum menjawab di port $Port" }
         Start-Sleep -Seconds 2
     }
+    Set-Content -LiteralPath $configFile -Value $wanted -Encoding ascii
 }
-Write-Output "Layanan AI evaluasi siap di port $Port dengan STT $SttModel"
+Write-Output "Layanan AI evaluasi siap di port $Port ($wanted)"

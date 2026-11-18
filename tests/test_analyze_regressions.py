@@ -268,3 +268,43 @@ def test_correction_with_bukan_keeps_first_value() -> None:
     by_dose = {item.dosis: item for item in result.items}
     assert by_dose["1x/hari"].verdict == "diterima", by_dose["1x/hari"].reasons
     assert "nilai_dikoreksi" in by_dose["2x/hari"].reasons
+
+
+def test_prompt_examples_not_from_eval() -> None:
+    import re
+    from pathlib import Path
+
+    from app.core.analyze import PROMPTS
+    from app.core.validate import normalize
+
+    root = Path(__file__).resolve().parents[1]
+    corpus = [
+        normalize(row["text"])
+        for scenario in json.loads(
+            (root / "eval/datasets/scenarios_fiktif.json").read_text(encoding="utf-8")
+        )
+        for row in scenario["segments"]
+    ]
+    gold = json.loads((root / "eval/datasets/gold30_draft.json").read_text(encoding="utf-8"))
+    corpus += [normalize(case["transcript"]) for case in gold["cases"]]
+    haystack = " | ".join(corpus)
+    examples = re.findall(r'"text":"([^"]+)"', PROMPTS["v2"])
+    assert len(examples) >= 5
+    for example in examples:
+        for sentence in re.split(r"(?<=[.?!])\s+", example):
+            words = normalize(sentence)
+            if len(words.split()) >= 4:
+                assert words not in haystack, sentence
+
+
+def test_prompt_v2_selectable() -> None:
+    from app.core.analyze import PROMPT_VERSIONS
+
+    llm = QuotePicker([])
+    result = analyze(
+        AnalyzeRequest(segments=[segment(0, "Pasien demam.", "pasien")]),
+        llm,
+        "uji",
+        prompt_name="v2",
+    )
+    assert result.prompt_version == PROMPT_VERSIONS["v2"] != PROMPT_VERSIONS["v1"]
