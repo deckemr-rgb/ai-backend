@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen2.5:7b-instruct-q4_K_M"
     analysis_budget_seconds: float = Field(default=780, ge=5, le=1000)
     extract_prompt: Literal["v1", "v2"] = "v1"
+    analysis_parallel: int = Field(default=1, ge=1, le=4)
     ollama_executable: str = "ollama"
     terminology_database: Path | None = None
     terminology_embedding_model: str = "bge-m3:latest"

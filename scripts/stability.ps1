@@ -4,10 +4,12 @@ param(
     [int]$Runs = 5,
     [ValidateSet('large-v3-turbo', 'large-v3')][string]$SttModel = 'large-v3',
     [string[]]$Only = @(),
+    [ValidateRange(1, 4)][int]$Parallel = 1,
+    [switch]$RestartOllama,
     [string]$RuntimeRoot = 'D:\MedVoice-Tools'
 )
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'eval-ai-up.ps1') -RuntimeRoot $RuntimeRoot -SttModel $SttModel
+. (Join-Path $PSScriptRoot 'eval-ai-up.ps1') -RuntimeRoot $RuntimeRoot -SttModel $SttModel -Parallel $Parallel -RestartOllama:$RestartOllama
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     $arguments = @('run', '--locked', '--extra', 'stt', 'python', '-m', 'eval.run_stability',

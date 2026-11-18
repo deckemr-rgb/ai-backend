@@ -327,3 +327,40 @@ def test_llm_prime_loads_and_releases_model() -> None:
         ("/api/generate", {"model": "fiktif", "prompt": "", "keep_alive": 0, "stream": False})
     ]
     assert str(client.state) == "unloaded"
+
+
+class SlowWindows(WindowVariant):
+    """Setiap panggilan menunggu 0,3 detik; urutan kata tetap agar hasil dapat dibandingkan."""
+
+    def generate(self, prompt: str, data: str, schema: dict[str, Any]) -> str:
+        time.sleep(0.3)
+        rows = json.loads(data)
+        return json.dumps(
+            {
+                "items": [
+                    {
+                        "quote_id": row["quote_id"],
+                        "field": "keluhan_lain",
+                        "status": "dilaporkan_pasien",
+                        "teks": row["text"].rstrip("."),
+                    }
+                    for row in rows
+                ]
+            }
+        )
+
+
+def test_parallel_windows_match_sequential_and_are_faster() -> None:
+    names = "batuk pilek pusing mual lemas gatal kebas pegal haus lapar".split()
+    source = [
+        segment(i, f"Pasien merasa {names[i % 10]} nomor {i + 1}.", "pasien") for i in range(25)
+    ]
+    started = time.monotonic()
+    sequential = analyze(AnalyzeRequest(segments=source), SlowWindows(), "uji")
+    middle = time.monotonic()
+    parallel = analyze(AnalyzeRequest(segments=source), SlowWindows(), "uji", parallel=3)
+    ended = time.monotonic()
+    assert [item.model_dump() for item in parallel.items] == [
+        item.model_dump() for item in sequential.items
+    ]
+    assert ended - middle < (middle - started) * 0.7

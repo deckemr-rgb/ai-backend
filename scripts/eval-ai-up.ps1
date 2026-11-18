@@ -6,6 +6,8 @@ param(
     [ValidateSet('large-v3-turbo', 'large-v3')][string]$SttModel = 'large-v3-turbo',
     [ValidateRange(1024, 65535)][int]$Port = 28020,
     [ValidateSet('v1', 'v2')][string]$ExtractPrompt = 'v1',
+    [ValidateRange(1, 4)][int]$Parallel = 1,
+    [switch]$RestartOllama,
     [switch]$Restart
 )
 $ErrorActionPreference = 'Stop'
@@ -25,6 +27,8 @@ $env:ANALYSIS_PROVIDER = 'ollama'
 $env:ALLOW_REMOTE_LLM = 'false'
 $env:STT_MODEL = $SttModel
 $env:EXTRACT_PROMPT = $ExtractPrompt
+$env:ANALYSIS_PARALLEL = "$Parallel"
+$env:OLLAMA_NUM_PARALLEL = '3'
 $env:STT_MODEL_PATH = Join-Path $runtime "models-ranged/$SttModel"
 $env:STT_SCRATCH = Join-Path $runtime 'stt-tmp'
 $env:API_HOST_PORT = "$Port"
@@ -41,7 +45,7 @@ if ($env:Path -notlike "*cuda12*") { $env:Path = ($cuda -join ';') + ';' + $env:
 # (commit atau berkas belum di-commit) memicu restart agar evaluasi memakai kode terbaru.
 $head = (& git -C $repo rev-parse --short HEAD).Trim()
 $dirty = [bool](& git -C $repo status --porcelain --untracked-files=no -- app)
-$wanted = "$SttModel|$ExtractPrompt|$head|dirty=$dirty"
+$wanted = "$SttModel|$ExtractPrompt|p$Parallel|$head|dirty=$dirty"
 $configFile = Join-Path $work "ai-$Port.config"
 
 function Test-EvalAi([switch]$Reachable) {
@@ -57,6 +61,10 @@ function Test-EvalAi([switch]$Reachable) {
 $listener = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue
 if ($listener -and ($Restart -or -not (Test-EvalAi))) {
     Stop-Process -Id $listener.OwningProcess -Force
+    Start-Sleep -Seconds 2
+}
+if ($RestartOllama) {
+    Get-Process -Name 'ollama*' -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Seconds 2
 }
 try { Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:11434/api/version' -TimeoutSec 3 | Out-Null } catch {

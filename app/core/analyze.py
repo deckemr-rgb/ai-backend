@@ -1,6 +1,7 @@
 import json
 import re
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from hashlib import sha256
 from itertools import pairwise
@@ -291,6 +292,10 @@ class AnalysisTimeout(Exception):
     pass
 
 
+class WindowFailed(Exception):
+    pass
+
+
 def generate_within(
     provider: Provider, prompt: str, data: str, schema: dict[str, Any], seconds: float
 ) -> str:
@@ -321,6 +326,7 @@ def analyze(
     *,
     budget_seconds: float = 780,
     prompt_name: str = "v1",
+    parallel: int = 1,
 ) -> AnalyzeResult:
     prompt, version = PROMPTS[prompt_name], PROMPT_VERSIONS[prompt_name]
     # Idempoten: transkrip yang sudah dinormalisasi oleh /transcribe tidak berubah.
@@ -335,48 +341,58 @@ def analyze(
     candidates: list[ExtractedItem] = []
     model = model_name
     started = monotonic()
+
+    tried: list[int] = []  # percobaan per panggilan, aman dipakai lintas utas
+
+    def extract(window: list[AnalyzeSegment]) -> tuple[list[ExtractedItem], int]:
+        quotes = evidence_quotes(window)
+        if not quotes:
+            return [], 0
+        schema = extraction_schema(quotes)
+        data = json.dumps(
+            [
+                {
+                    "quote_id": quote_id,
+                    "speaker": [segment.speaker for segment in quote.segments],
+                    "text": quote.text,
+                }
+                for quote_id, quote in quotes.items()
+            ],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        feedback = ""
+        for attempt in range(1, 4):
+            remaining = budget_seconds - (monotonic() - started)
+            if remaining <= 0:
+                raise AnalysisTimeout
+            tried.append(attempt)
+            try:
+                response = generate_within(provider, prompt + feedback, data, schema, remaining)
+                batch = Extraction.model_validate_json(response)
+            except ValidationError:
+                feedback = "\nRespons sebelumnya gagal validasi. Kembalikan objek sesuai skema."
+                continue
+            if any(item.quote_id not in quotes for item in batch.items):
+                feedback = "\nSalah satu quote_id tidak tersedia. Pakai quote_id dari masukan."
+                continue
+            return [reanchor(item, quotes, segments) for item in batch.items], attempt
+        raise WindowFailed
+
     try:
         model = provider.identify()
-        for window in windows(request.segments):
-            quotes = evidence_quotes(window)
-            if not quotes:
-                continue
-            schema = extraction_schema(quotes)
-            data = json.dumps(
-                [
-                    {
-                        "quote_id": quote_id,
-                        "speaker": [segment.speaker for segment in quote.segments],
-                        "text": quote.text,
-                    }
-                    for quote_id, quote in quotes.items()
-                ],
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-            feedback = ""
-            for attempt in range(1, 4):
-                remaining = budget_seconds - (monotonic() - started)
-                if remaining <= 0:
-                    return manual(model, attempts, version)
-                attempts = max(attempts, attempt)
-                try:
-                    response = generate_within(provider, prompt + feedback, data, schema, remaining)
-                    batch = Extraction.model_validate_json(response)
-                except ValidationError:
-                    feedback = "\nRespons sebelumnya gagal validasi. Kembalikan objek sesuai skema."
-                else:
-                    if any(item.quote_id not in quotes for item in batch.items):
-                        feedback = (
-                            "\nSalah satu quote_id tidak tersedia. Pakai quote_id dari masukan."
-                        )
-                        continue
-                    candidates.extend(reanchor(item, quotes, segments) for item in batch.items)
-                    break
-            else:
-                return manual(model, attempts, version)
-    except (LLMError, AnalysisTimeout):
-        return manual(model, attempts, version)
+        parts = list(windows(request.segments))
+        if parallel > 1 and len(parts) > 1:
+            # Ollama men-decode beberapa jendela dalam satu batch GPU (OLLAMA_NUM_PARALLEL).
+            with ThreadPoolExecutor(max_workers=min(parallel, len(parts))) as pool:
+                outcomes = list(pool.map(extract, parts))
+        else:
+            outcomes = [extract(window) for window in parts]
+        for found, used in outcomes:
+            candidates.extend(found)
+            attempts = max(attempts, used)
+    except (WindowFailed, LLMError, AnalysisTimeout):
+        return manual(model, max([attempts, *tried]), version)
     finally:
         try:
             provider.unload()
