@@ -158,3 +158,39 @@ Usulan pesan commit `ai-backend` — `feat(demo): tambahkan pratinjau dan demo M
 - [Paket persiapan pilot](PILOT.md) mencakup deployment, DPIA, respons insiden, retensi, integrasi, dan pekerjaan setelah pilot. Pengembangan fitur klaim yang memerlukan pilot menunggu pilot dimulai.
 
 Usulan pesan commit `BE-MEDVOICE` — `feat(simrs): siapkan resolusi referensi SATUSEHAT dan seed demo`.
+
+## Pelatihan akurasi — P0 Orientasi dan baseline (19 November 2026)
+
+Prompt kerja: `PROMPT-MEDVOICE-PELATIHAN-AKURASI.md`. Semua angka 30 kasus berlabel **draf, belum ditinjau klinisi; suara sintesis TTS**.
+
+| Perintah atau pemeriksaan | Hasil |
+| --- | --- |
+| `make` | Tidak terpasang di Git Bash Windows. Target dijalankan langsung: `uv run --locked ruff check .`, `ruff format --check .`, `mypy`, `python -m pytest`. |
+| Gerbang sebelum commit awal | Ruff, format, mypy lulus. Pytest 66 lulus, cakupan `app/core` 92,61%. |
+| `git commit` awal `bb1958c` | `.gitignore` mengecualikan `.local/`, `.venv/`, cache, `.env`, WAV/WebM, bobot model, dan hasil Playwright. 96 berkas, tanpa rahasia atau audio (diperiksa dengan `git diff --cached --name-only`). |
+| BE/FE | Belum di-commit, sesuai prompt. BE `c06dad4`: 6 berkas berubah + 2 baru (`simrs/refs.go`, `simrs/satusehat_test.go`) untuk resolusi SATUSEHAT dan seed demo (Fase 8–9). FE `1ee44a5`: 6 view berubah (pemberitahuan dan tata letak). Keduanya dipakai demo native saat ini; commit ditunda ke titik beku. |
+| `tests/test_gold30.py` sebelum berkas emas ada | Gagal saat koleksi (`load_gold` belum ada), sesuai harapan. |
+| `gold30_draft.json` `552962f` | 30 kasus, 249 butir dari naskah. 5 tes lulus, termasuk bukti verbatim dan split 18/6/6 sama dengan manifest. sha256 di `eval/datasets/GOLD-CHANGELOG.md`. |
+| `scripts/eval30.ps1 -Name baseline-v1-teks -Mode text -Splits train,validation` | 24 kasus melalui layanan AI evaluasi port 28020 (`large-v3-turbo`, Qwen `845dbda0ea48`, prompt `250a55c417e4`). Proses penilaian lama dihentikan karena edit distance Python murni lambat; observasi utuh dan dinilai ulang dengan `--score-only` (3 detik setelah memakai Levenshtein rapidfuzz). [Laporan](../eval/reports/2026-11-19-baseline-v1-teks.md) |
+
+Baseline v1 (teks referensi, 24 kasus): recall butir ketat 0,174, ternormalisasi 0,463 (validation 0,458), presisi ternormalisasi 0,174, 628 butir untuk 201 butir emas, SOAP tanpa bukti 0, analisis p50 56,1 dtk / p95 73,7 dtk untuk dialog ±5 menit.
+
+## Pelatihan akurasi — P1 Diagnosis jalur audio → analisis
+
+Observasi audio A 18 November (`.local/preflight`) dinilai ulang dengan metrik baru. Rincian per butir: [diagnosis audio A](../eval/reports/2026-11-19-diagnosis-audio-a.md).
+
+| Butir acuan audio A | Penyebab | Keterangan |
+| --- | --- | --- |
+| Kepala sering pusing di belakang | (c) metrik | Kutipan benar, `ratio` teks < 90 karena teks model lebih panjang. Cocok pada metrik ternormalisasi. |
+| Tensinya 158 per 96 | (b) kutipan | Model memilih `quote_id` "Baik, saya periksa dulu ya". Diperbaiki dengan penjangkaran ulang (`f0dfe4c`). |
+| Gatal-gatal setelah amoksisilin | (a) STT + (b) | STT menulis "datal-datal"; kutipan tanya-jawab hanya memuat "Ada, dok". Penjangkaran ulang memindah ke kalimat jawaban kedua. |
+| Amlodipin 10 mg 1x sehari | (c) metrik | "satu" vs "1" dan teks lebih panjang. Cocok pada metrik ternormalisasi. |
+| HbA1c 8,2 persen | (a) STT + (b) omisi | STT menulis "person"; tidak ada butir HbA1c. |
+
+"SOAP kosong di laporan" ternyata salah baca: `soap: []` adalah daftar kegagalan. Observasi memuat 25 kalimat SOAP, 0 tanpa bukti. Recall ternormalisasi observasi lama 0,4 (ketat 0).
+
+| Tes regresi | Hasil |
+| --- | --- |
+| `test_bp_quote_points_to_answer`, `test_allergy_fact_in_second_answer_sentence` | Gagal sebelum perbaikan (bukti tetap kalimat sebelumnya), lulus setelah penjangkaran ulang. |
+| `test_negation_across_turns` | Lulus untuk kutipan gabungan dan untuk "Tidak." yang dijangkar ulang ke kutipan gabungan. |
+| `test_strict_metrics_unchanged` | Metrik ketat fixture CPU identik dengan snapshot sebelum perubahan. |
