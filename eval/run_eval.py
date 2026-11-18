@@ -149,7 +149,12 @@ def credible_soap(observed: Observation, index: int) -> bool:
     if not sentence.evidence_item_indexes:
         return False
     items = observed.result.items
-    transcript = f" {normalize(observed.transcript)} "
+    # Layanan menormalisasi angka lisan sebelum analisis; bukti verbatim terhadap salah satu
+    # bentuk transkrip itu.
+    transcripts = (
+        f" {normalize(observed.transcript)} ",
+        f" {normalize(normalize_spoken(observed.transcript))} ",
+    )
     for link in sentence.evidence_item_indexes:
         if not 0 <= link < len(items):
             return False
@@ -158,7 +163,7 @@ def credible_soap(observed: Observation, index: int) -> bool:
             item.verdict == "ditolak"
             or not normalize(item.evidence)
             or UNSUPPORTED_FACTS.intersection(item.reasons)
-            or f" {normalize(item.evidence)} " not in transcript
+            or not any(f" {normalize(item.evidence)} " in text for text in transcripts)
         ):
             return False
     return any(

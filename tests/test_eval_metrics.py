@@ -146,3 +146,25 @@ def test_norm_is_one_to_one() -> None:
     )
     found = observation(item("keluhan_lain", "dinegasi", "tidak muntah", "Tidak muntah."))
     assert len(match_items_normalized(gold, found)) == 1
+
+
+def test_soap_evidence_accepts_service_normalized_transcript() -> None:
+    from app.api.schemas import SOAPSentence
+
+    evidence = "Tensinya 158/96 mmHg"
+    result = fixture_observation().result.model_copy(
+        update={
+            "items": [item("tanda_vital", "dinyatakan_dokter", "tensi 158/96 mmHg", evidence)],
+            "soap": [
+                SOAPSentence(
+                    section="O", idx=0, text="tensi 158/96 mmHg.", evidence_item_indexes=[0]
+                )
+            ],
+            "codes": [],
+        }
+    )
+    spoken = "Tensinya seratus lima puluh delapan per sembilan puluh enam milimeter air raksa."
+    found = Observation(id="FIKTIF-METRIK", transcript=spoken, result=result)
+    assert score([case()], [found])["soap_unsupported_auto"] == 0.0
+    fabricated = found.model_copy(update={"transcript": "Pasien datang kontrol."})
+    assert score([case()], [fabricated])["soap_unsupported_auto"] == 1.0
