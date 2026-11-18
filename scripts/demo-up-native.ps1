@@ -15,7 +15,8 @@ $frontend = (Resolve-Path (Join-Path $DemoRoot '../FE-MEDVOICE')).Path
 $pgBin = Join-Path $runtime 'postgresql-16.14/pgsql/bin'
 $go = Join-Path $runtime 'go1.27.3/go/bin/go.exe'
 $ollama = Join-Path $runtime 'ollama-0.40.16/ollama.exe'
-$stt = Join-Path $runtime 'models-ranged/large-v3-turbo'
+$sttModel = 'large-v3'  # ADR 012: angka dan negasi lebih andal daripada turbo
+$stt = Join-Path $runtime "models-ranged/$sttModel"
 $terms = Join-Path $DemoRoot '.local/terminology-fiktif.sqlite'
 $cachedDependencies = Join-Path $runtime 'fe-deps-1ee44a5/node_modules'
 foreach ($path in @($pgBin, $go, $ollama, $stt, $terms, $cachedDependencies)) {
@@ -66,7 +67,7 @@ try {
         -Headers @{ 'X-AI-Service-Key' = $identity.ai } -TimeoutSec 3
     $goReady = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$GoPort/readyz" -TimeoutSec 3
     $webReady = Invoke-WebRequest -UseBasicParsing -Uri "http://localhost:$WebPort/ui/" -TimeoutSec 3
-    $running = $status.stt.model -eq 'large-v3-turbo' -and $goReady.StatusCode -eq 200 -and $webReady.StatusCode -eq 200
+    $running = $status.stt.model -eq $sttModel -and $goReady.StatusCode -eq 200 -and $webReady.StatusCode -eq 200
 } catch { }
 if ($running) {
     if (-not $SkipWarmup -and $status.stt.status -ne 'loaded') {
@@ -114,7 +115,9 @@ $cuda = Get-ChildItem (Join-Path $runtime 'cuda12/nvidia') -Directory |
 $env:Path = ($cuda -join ';') + ';' + $env:Path
 $env:AI_PROVIDER = 'local'
 $env:ANALYSIS_PROVIDER = 'ollama'
-$env:STT_MODEL = 'large-v3-turbo'
+$env:STT_MODEL = $sttModel
+$env:EXTRACT_PROMPT = 'v1'
+$env:ANALYSIS_BUDGET_SECONDS = '300'
 $env:STT_MODEL_PATH = $stt
 $env:API_HOST_PORT = "$AiPort"
 $env:TERMINOLOGY_DATABASE = $terms

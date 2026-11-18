@@ -88,7 +88,7 @@ services:
       AI_PROVIDER: local
       ANALYSIS_PROVIDER: ollama
       AI_SERVICE_KEY: ${DEMO_AI_KEY}
-      STT_MODEL: ${DEMO_STT_MODEL:-large-v3-turbo}
+      STT_MODEL: ${DEMO_STT_MODEL:-large-v3}
       STT_DEVICE: cuda
       STT_COMPUTE_TYPE: int8_float16
       STT_MODEL_PATH: /models/stt

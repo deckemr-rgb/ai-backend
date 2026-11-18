@@ -107,3 +107,13 @@
 **Pilihan.** Sesuai gerbang anti-hafalan, v2 ditolak. `EXTRACT_PROMPT=v1` tetap bawaan. v2 dipertahankan di repo untuk iterasi P3 dengan disiplin split yang sama.
 
 **Konsekuensi.** Perbaikan sebelum titik beku berasal dari normalisasi angka, penjangkaran ulang, kamus, dan aturan validator, bukan dari prompt.
+
+## ADR 012 — Demo memakai Whisper large-v3, bukan turbo
+
+**Konteks.** Demo native sebelumnya memuat `large-v3-turbo`. Pilihan model STT untuk demo harus diputuskan dengan angka pada token klinis, bukan hanya WER total.
+
+**Hasil.** `scripts/compare-stt.ps1` pada 6 kasus validation (audio campuran TTS eSpeak, 17,5 menit audio): turbo WER ternormalisasi 0,321, recall angka 0,62, negasi 0,90, faktor waktu 0,069; large-v3 WER 0,154, recall angka 0,97, negasi 1,00, faktor waktu 0,215. Split ini tidak memuat nama obat. [turbo](../eval/reports/2026-11-19-stt-large-v3-turbo.json) · [large-v3](../eval/reports/2026-11-19-stt-large-v3.json)
+
+**Pilihan.** `scripts/demo-up-native.ps1` dan `compose.demo.yaml` memakai `large-v3`, `EXTRACT_PROMPT=v1`, dan `ANALYSIS_BUDGET_SECONDS=300` agar analisis yang macet jatuh ke pengisian manual dalam 5 menit.
+
+**Konsekuensi.** Transkripsi ±0,22× durasi audio (±40 detik untuk 3 menit). Pratinjau langsung memakai model yang sama sehingga partial lebih lambat daripada turbo; pratinjau tidak memengaruhi isi catatan akhir. Angka berlaku untuk suara sintetis dan belum diuji pada suara manusia.
