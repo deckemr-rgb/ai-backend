@@ -32,6 +32,8 @@ from app.core.validate import (
     ExtractedItem,
     facts,
     normalize,
+    normalize_dose,
+    numbers,
     omissions,
     validate,
 )
@@ -228,6 +230,22 @@ def mark_conflicts(items: list[Item]) -> None:
                 item.reasons.append("pernyataan_bertentangan")
 
 
+def signature(item: Item) -> frozenset[str]:
+    return frozenset(facts(normalize_dose(item.teks)) | numbers(f"{item.teks} {item.dosis}"))
+
+
+def same_fact(left: Item, right: Item) -> bool:
+    # Jendela yang bertumpang tindih dapat mengekstrak fakta yang sama dengan susunan kata
+    # berbeda. Fakta dianggap sama bila bidang, status, konsep, dan angka sama serta
+    # buktinya berbagi segmen.
+    return (
+        left.field == right.field
+        and left.status == right.status
+        and bool(set(left.segment_idxs) & set(right.segment_idxs))
+        and (normalize(left.teks) == normalize(right.teks) or signature(left) == signature(right))
+    )
+
+
 def cite(selection: QuoteSelection, quote: Quote) -> ExtractedItem:
     return ExtractedItem(
         **selection.model_dump(exclude={"quote_id"}),
@@ -358,14 +376,15 @@ def analyze(
         except LLMError:
             pass
 
-    unique: dict[tuple[str, str, str], Item] = {}
+    items: list[Item] = []
     rank = {"ditolak": 0, "ditandai": 1, "diterima": 2}
     for candidate in candidates:
         item = validate(candidate, segments)
-        key = (item.field, item.status, normalize(item.teks))
-        if key not in unique or rank[item.verdict] > rank[unique[key].verdict]:
-            unique[key] = item
-    items = list(unique.values())
+        duplicate = next((index for index, kept in enumerate(items) if same_fact(kept, item)), None)
+        if duplicate is None:
+            items.append(item)
+        elif rank[item.verdict] > rank[items[duplicate].verdict]:
+            items[duplicate] = item
     mark_conflicts(items)
     dropped = sum(item.verdict == "ditolak" for item in items)
     transcript_words = sum(len(normalize(segment.text).split()) for segment in request.segments)

@@ -24,3 +24,10 @@ SOAP disusun secara deterministik dari butir yang memenuhi syarat. Kalimat beris
 Leksikon omisi awal mendeteksi obat yang tercantum dalam fixture, angka dan satuan, tekanan darah, dan beberapa istilah pemeriksaan. Sebutan dianggap tercakup jika tampil pada bukti dan isi butir yang menggunakan bukti tersebut. Pemetaan terminologi resmi serta kalibrasi ranah dan ambang mutu berada pada fase berikutnya.
 
 `low_quality` ditandai jika transkrip berisi kurang dari 12 kata, ekstraksi menghasilkan kurang dari dua butir, atau lebih dari sepertiga butir ditolak. Kontrak Go saat ini membawa teks, waktu, dan pembicara ke `/analyze`.
+
+## Tambahan 19 November 2026
+
+- `nilai_dikoreksi`: butir menegaskan nilai yang sudah dikoreksi pembicara di bukti yang sama, misalnya "sekali sehari, eh, maksud saya dua kali sehari" (nilai sebelum penanda) atau "sekali sehari, bukan dua kali" (nilai sesudah "bukan"). Alasan ini termasuk fakta tak didukung, sehingga butir tidak masuk SOAP.
+- Penjangkaran ulang kutipan: bila `quote_id` pilihan model tidak mendukung butir, layanan memilih kutipan lain di jendela yang sama dengan alasan tak didukung paling sedikit. Bukti tetap verbatim. Butir yang tidak didukung kutipan mana pun tetap ditandai.
+- Dedup lintas jendela: butir dengan bidang, status, konsep dan angka yang sama serta berbagi segmen bukti digabung. Butir dengan vonis terbaik dipertahankan.
+- Angka lisan dinormalisasi ke digit (`app/core/numbers.py`) di transkrip final dan di awal analisis. "sekali sehari" dan "3x1" dikenali sebagai frekuensi.

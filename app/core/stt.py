@@ -11,15 +11,13 @@ from typing import BinaryIO, Protocol, cast
 
 from app.api.schemas import Mode, ModelState, ModelStatus, Segment, TranscribeResult
 from app.config import Settings
+from app.core import lexicon
 from app.core.numbers import normalize_spoken
 
 SAMPLE_RATE = 16000
 MAX_SECONDS = 3600
 BEAM_SIZES: dict[Mode, int] = {"": 5, "1": 1, "p": 1, "r": 3}
-MEDICAL_TERMS = (
-    "tekanan darah, nadi, suhu, mmHg, miligram, mikrogram, amlodipin, metformin, "
-    "parasetamol, amoksisilin, HbA1c, GDS, kreatinin, profil lipid, hipertensi, diabetes melitus"
-)
+MEDICAL_TERMS = ", ".join(lexicon.WHISPER_TERMS)[:600]
 
 
 class STTError(Exception):

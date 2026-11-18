@@ -15,6 +15,7 @@ from app.api.schemas import (
     Missed,
     MissedKind,
 )
+from app.core import lexicon
 from app.core.numbers import normalize_spoken
 
 TOKEN = re.compile(r"[^\W_]+")
@@ -34,9 +35,14 @@ UNITS = re.compile(
     re.I,
 )
 DRUGS = re.compile(
-    r"\b(?:amlodipin|metformin|parasetamol|amoksisilin|clopidogrel|atorvastatin)\b", re.I
+    r"\b(?:" + "|".join(re.escape(name) for name in lexicon.ALL_DRUG_NAMES) + r")\b", re.I
 )
-VOCAB = re.compile(r"\b(?:hba1c|gds|gdp|monofilamen|trombosit|kreatinin|profil lipid)\b", re.I)
+VOCAB = re.compile(
+    r"\b(?:"
+    + "|".join(re.escape(term) for term in sorted(lexicon.CLINICAL_TERMS, key=len, reverse=True))
+    + r")\b",
+    re.I,
+)
 SYNONYMS = {
     "miligram": "mg",
     "mikrogram": "mcg",
@@ -44,8 +50,8 @@ SYNONYMS = {
     "mili": "ml",
     "kilo": "kg",
     "persen": "%",
-    "amlodipine": "amlodipin",
-    "paracetamol": "parasetamol",
+    **{name: generic for name, generic in lexicon.DRUG_VARIANTS.items() if " " not in name},
+    **{name: generic for name, generic in lexicon.BRAND_TO_GENERIC.items() if " " not in generic},
 }
 WORD_NUMBERS = {"satu": "1", "dua": "2", "tiga": "3", "empat": "4", "lima": "5"}
 COMMON = set(
@@ -78,7 +84,12 @@ UNSUPPORTED_FACTS = {
     "angka_tidak_didukung",
     "nama_obat_tidak_didukung",
     "teks_tidak_didukung",
+    "nilai_dikoreksi",
 }
+# Penanda koreksi oleh pembicara: nilai sesudah penanda menggantikan nilai sebelumnya.
+CORRECTION_FORWARD = re.compile(r"\b(?:eh|maksud saya|maksudnya|ralat|koreksi|salah sebut)\b", re.I)
+# "X, bukan Y": nilai sesudah "bukan" adalah nilai yang dibantah.
+CORRECTION_DENIED = re.compile(r"\bbukan\b([^.;!?]*)", re.I)
 
 
 class ClinicalStatement(Contract):
@@ -104,6 +115,8 @@ def normalize_dose(text: str) -> str:
 
     text = re.sub(r"\b(?:miligram|mikrogram|mililiter|mili)\b", substitute, text, flags=re.I)
     text = re.sub(r"\bper\s+(\d+)\s+jam\b", r"setiap \1 jam", text, flags=re.I)
+    text = re.sub(r"\bsekali sehari\b", "1x/hari", text, flags=re.I)
+    text = re.sub(r"\b(\d+)\s*x\s*1\b", r"\1x/hari", text, flags=re.I)
     return re.sub(
         r"\b(satu|dua|tiga|empat|lima|\d+)\s+kali sehari\b",
         lambda match: WORD_NUMBERS.get(match[1].casefold(), match[1]) + "x/hari",
@@ -150,6 +163,25 @@ def numbers(text: str) -> set[str]:
     normalized = re.sub(r"\b(\d+)\s+per\s+(\d+)\b", r"\1/\2", normalized)
     values = {match.group().replace(",", ".") for match in NUMBER.finditer(normalized)}
     return values | {part for value in values if "/" in value for part in value.split("/")}
+
+
+def corrected_values(evidence: str) -> tuple[set[str], set[str]]:
+    # Mengembalikan (nilai yang dikoreksi, nilai akhir) dari bukti yang memuat koreksi.
+    text = normalize_dose(evidence)
+    stale: set[str] = set()
+    fresh: set[str] = set()
+    marker = CORRECTION_FORWARD.search(text)
+    if marker is not None:
+        before, after = numbers(text[: marker.start()]), numbers(text[marker.end() :])
+        if after:
+            stale |= before - after
+            fresh |= after
+    for denial in CORRECTION_DENIED.finditer(text):
+        before, after = numbers(text[: denial.start()]), numbers(denial[1])
+        if before and after:
+            stale |= after - before
+            fresh |= before
+    return stale, fresh
 
 
 def unusual_vital(text: str) -> bool:
@@ -227,7 +259,11 @@ def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> I
         ):
             status = "direncanakan"
         dosage = normalize_dose(candidate.dosis)
-        unsupported_numbers = numbers(candidate.teks + " " + dosage) - numbers(evidence)
+        asserted_numbers = numbers(normalize_dose(candidate.teks) + " " + dosage)
+        unsupported_numbers = asserted_numbers - numbers(normalize_dose(evidence))
+        stale, fresh = corrected_values(evidence)
+        if asserted_numbers & stale and not asserted_numbers & fresh:
+            reasons.append("nilai_dikoreksi")
         if unsupported_numbers or (
             candidate.field == "tanda_vital"
             and set(BP.findall(candidate.teks)) - set(BP.findall(evidence))

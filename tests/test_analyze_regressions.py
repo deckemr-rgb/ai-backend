@@ -165,3 +165,106 @@ def test_ollama_timeout_falls_back_to_manual() -> None:
     assert result.manual and not result.items
     assert elapsed < 1.5
     assert llm.released
+
+
+class WindowVariant(QuotePicker):
+    """Mengembalikan satu butir per kutipan; urutan kata dibalik pada jendela ganjil."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+        self.calls = 0
+
+    def generate(self, prompt: str, data: str, schema: dict[str, Any]) -> str:
+        self.calls += 1
+        items = []
+        for row in json.loads(data):
+            words = row["text"].rstrip(".").split()
+            if self.calls % 2 == 0:
+                words = list(reversed(words))
+            items.append(
+                {
+                    "quote_id": row["quote_id"],
+                    "field": "keluhan_lain",
+                    "status": "dilaporkan_pasien",
+                    "teks": " ".join(words),
+                }
+            )
+        return json.dumps({"items": items})
+
+
+def test_overlapping_windows_no_duplicates() -> None:
+    names = "batuk pilek pusing mual lemas gatal kebas pegal haus lapar".split()
+    source = [
+        segment(i, f"Pasien merasa {names[i % 10]} nomor {i + 1}.", "pasien") for i in range(25)
+    ]
+    llm = WindowVariant()
+    result = analyze(AnalyzeRequest(segments=source), llm, "uji")
+    assert llm.calls >= 3
+    per_segment: dict[int, int] = {}
+    for item in result.items:
+        for idx in item.segment_idxs:
+            per_segment[idx] = per_segment.get(idx, 0) + 1
+    assert per_segment == {i: 1 for i in range(25)}
+
+
+def test_speaker_correction_last_value_wins() -> None:
+    source = segment(
+        0, "Amlodipin sekali sehari, eh, maksud saya dua kali sehari.", "tidak_diketahui"
+    )
+    quote = "Amlodipin sekali sehari, eh, maksud saya 2 kali sehari."
+    llm = QuotePicker(
+        [
+            {
+                "quote": quote,
+                "field": "obat",
+                "status": "dilaporkan_pasien",
+                "teks": "Amlodipin sekali sehari",
+                "nama": "amlodipin",
+                "dosis": "sekali sehari",
+            },
+            {
+                "quote": quote,
+                "field": "obat",
+                "status": "dilaporkan_pasien",
+                "teks": "Amlodipin 2 kali sehari",
+                "nama": "amlodipin",
+                "dosis": "2 kali sehari",
+            },
+        ]
+    )
+    result = analyze(AnalyzeRequest(segments=[source]), llm, "uji")
+    final = [item for item in result.items if item.dosis == "2x/hari"]
+    old = [item for item in result.items if item.dosis == "1x/hari"]
+    assert len(final) == 1 and final[0].verdict == "diterima", final
+    assert len(old) == 1 and old[0].verdict != "diterima"
+    assert "nilai_dikoreksi" in old[0].reasons
+    assert not any("sekali" in row.text for row in result.soap)
+
+
+def test_correction_with_bukan_keeps_first_value() -> None:
+    source = segment(0, "Saya minum amlodipin sekali sehari, bukan dua kali.", "pasien")
+    quote = "Saya minum amlodipin sekali sehari, bukan 2 kali."
+    llm = QuotePicker(
+        [
+            {
+                "quote": quote,
+                "field": "obat",
+                "status": "dilaporkan_pasien",
+                "teks": "amlodipin 2 kali",
+                "nama": "amlodipin",
+                "dosis": "2 kali sehari",
+            },
+            {
+                "quote": quote,
+                "field": "obat",
+                "status": "dilaporkan_pasien",
+                "teks": "amlodipin sekali sehari",
+                "nama": "amlodipin",
+                "dosis": "sekali sehari",
+            },
+        ]
+    )
+    result = analyze(AnalyzeRequest(segments=[source]), llm, "uji")
+    by_dose = {item.dosis: item for item in result.items}
+    assert by_dose["1x/hari"].verdict == "diterima", by_dose["1x/hari"].reasons
+    assert "nilai_dikoreksi" in by_dose["2x/hari"].reasons
