@@ -77,3 +77,23 @@
 **Pilihan.** Pertahankan `qwen2.5:7b-instruct-q4_K_M` untuk demo lokal. Qwen memenuhi 12 dari 12 jangkar dalam total 101,687 detik. `llama3.1:8b-instruct-q4_K_M` memenuhi 8 dari 12 dalam 346,609 detik. Kedua model mencapai 3 dari 3 untuk probe Terlewat.
 
 **Konsekuensi.** Pilihan ini berlaku untuk fixture dan pengembangan. Ini perlu ditinjau ulang setelah uji rekaman bertinjau, termasuk kesalahan kutipan, negasi, dan variasi bahasa. [Perbandingan LLM](../eval/reports/2026-11-18-perbandingan-llm-fiktif.md)
+
+## ADR 009 — Kunci jawaban draf 30 kasus dan metrik ternormalisasi
+
+**Konteks.** Program pelatihan akurasi membutuhkan angka sebelum/sesudah pada Dataset-MedVoice-30, tetapi belum ada dokter atau koder peninjau. Pencocokan ketat (`ratio ≥ 90`, kutipan substring) gagal pada butir yang benar karena angka lisan ("satu" vs "1"), panjang teks, dan atribusi penutur audio campuran. Pada audio A 18 November, 2 dari 5 kegagalan ketat ternyata berasal dari metrik.
+
+**Pilihan.** `eval/datasets/gold30_draft.json` disusun dari naskah sebelum model dijalankan, dikunci dengan sha256 di `GOLD-CHANGELOG.md`, dan diberi label `draft_gold_unreviewed`. Metrik ketat tidak diubah. Di sampingnya ditambahkan `*_norm`: bidang dan status sama, `partial_ratio` bukti ≥ 85 dan `token_set_ratio` teks ≥ 80 setelah `normalize_spoken`, satu-ke-satu. Status dokter/pasien hanya dilonggarkan pada audio campuran dan dihitung pada `status_relaxed_norm`.
+
+**Alasan.** Metrik ternormalisasi mengukur isi klinis yang benar tanpa menghapus jejak metrik ketat. Penguncian gold mencegah kunci jawaban mengikuti keluaran model.
+
+**Konsekuensi.** Semua angka 30 kasus berlabel "draf, belum ditinjau klinisi; suara sintesis TTS". Aturan "berbagi segmen" pada prompt tidak dipakai karena gold tidak membawa indeks segmen. `omitted_mentions` dan kode kosong pada gold30 (lihat changelog).
+
+## ADR 010 — Penjangkaran ulang kutipan dan aturan status/bidang deterministik
+
+**Konteks.** Diagnosis baseline v1 (24 kasus, teks) menemukan 62 dari 108 butir terlewat disebabkan status atau bidang berbeda, bukan omisi. Pada audio A, Qwen memilih `quote_id` kalimat sebelum angka tekanan darah.
+
+**Pilihan.** Bila kutipan pilihan model tidak mendukung butir, layanan memilih kutipan lain di jendela yang sama dengan alasan tak didukung paling sedikit. Validator menetapkan status dari penutur segmen (dua arah), `direncanakan` untuk bidang rencana dan kata rencana/dipertimbangkan, `dinegasi` untuk riwayat yang disangkal, serta memindahkan `tanda_vital` berisi nilai lab ke `penunjang` dan yang tanpa angka atau istilah vital ke `keluhan_lain`/`pemeriksaan_fisik`. Butir yang menegaskan nilai yang dikoreksi pembicara ditandai `nilai_dikoreksi`.
+
+**Alasan.** Aturan ini berlaku umum (bukan per skenario), dapat diuji, dan tidak menambah fakta: bukti tetap verbatim dan hanya label yang dikoreksi.
+
+**Konsekuensi.** Penjangkaran ulang dapat menautkan butir ke kalimat lain yang kebetulan memuat angka sama; risiko ini dibatasi pada jendela yang sama dan hanya bila kutipan asli tidak mendukung. Perubahan status/bidang tidak memakai kode alasan agar tidak menambah tanda palsu.
