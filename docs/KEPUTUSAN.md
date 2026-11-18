@@ -97,3 +97,13 @@
 **Alasan.** Aturan ini berlaku umum (bukan per skenario), dapat diuji, dan tidak menambah fakta: bukti tetap verbatim dan hanya label yang dikoreksi.
 
 **Konsekuensi.** Penjangkaran ulang dapat menautkan butir ke kalimat lain yang kebetulan memuat angka sama; risiko ini dibatasi pada jendela yang sama dan hanya bila kutipan asli tidak mendukung. Perubahan status/bidang tidak memakai kode alasan agar tidak menambah tanda palsu.
+
+## ADR 011 — Prompt ekstraksi v2 ditolak; v1 tetap bawaan
+
+**Konteks.** `extract_v2.md` (hash `7e9c0ecce89b`) menambah aturan koreksi, waktu pengukuran, aturan per spesialisasi, dan lima contoh fiktif di luar data evaluasi.
+
+**Hasil.** Pada 24 kasus teks dengan kode yang sama, recall ternormalisasi train naik 0,654 → 0,673 tetapi validation turun 0,792 → 0,542. Penurunan terbesar pada keluhan utama. [v1](../eval/reports/2026-11-19-v2-validator-p1-teks.md) · [v2](../eval/reports/2026-11-19-v2-prompt2-teks.md)
+
+**Pilihan.** Sesuai gerbang anti-hafalan, v2 ditolak. `EXTRACT_PROMPT=v1` tetap bawaan. v2 dipertahankan di repo untuk iterasi P3 dengan disiplin split yang sama.
+
+**Konsekuensi.** Perbaikan sebelum titik beku berasal dari normalisasi angka, penjangkaran ulang, kamus, dan aturan validator, bukan dari prompt.

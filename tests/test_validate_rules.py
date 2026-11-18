@@ -127,3 +127,71 @@ def test_denied_history_is_negated() -> None:
         )[1]
         == "dilaporkan_pasien"
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "field", "teks", "expected"),
+    [
+        ("Aku tidak merasa sesak.", "keluhan_utama", "tidak merasa sesak", "keluhan_lain"),
+        (
+            "Tidak ada dahak berdarah dan tidak ada demam.",
+            "riwayat",
+            "tidak ada dahak berdarah",
+            "keluhan_lain",
+        ),
+        (
+            "Saya tidak pernah mendapat diagnosis gangguan irama.",
+            "keluhan_utama",
+            "tidak pernah mendapat diagnosis gangguan irama",
+            "riwayat",
+        ),
+        (
+            "Belum pernah operasi punggung.",
+            "riwayat",
+            "belum pernah operasi punggung",
+            "riwayat",
+        ),
+        (
+            "Aku tidak demam dan tidak pernah batuk darah.",
+            "alergi",
+            "tidak demam dan tidak pernah batuk darah",
+            "keluhan_lain",
+        ),
+        ("Tidak ada alergi obat yang saya ketahui.", "alergi", "tidak ada alergi obat", "alergi"),
+    ],
+)
+def test_negated_items_land_in_symptom_or_history(
+    text: str, field: ClinicalField, teks: str, expected: str
+) -> None:
+    result = check(text, field, "dinegasi", teks, "pasien")
+    assert result[:2] == (expected, "dinegasi"), result
+
+
+def test_physical_exam_with_measurements_is_reclassified() -> None:
+    assert (
+        check(
+            "Catatan rumah kemarin pagi 130/80.",
+            "pemeriksaan_fisik",
+            "dinyatakan_dokter",
+            "catatan rumah kemarin pagi 130/80",
+        )[0]
+        == "tanda_vital"
+    )
+    assert (
+        check(
+            "Pada kertas pekan ini 1,3 mg/dL.",
+            "pemeriksaan_fisik",
+            "dinyatakan_dokter",
+            "pada kertas pekan ini 1,3 mg/dL",
+        )[0]
+        == "penunjang"
+    )
+    assert (
+        check(
+            "Kekuatan genggam kanan 4 dari 5.",
+            "pemeriksaan_fisik",
+            "dinyatakan_dokter",
+            "kekuatan genggam kanan 4 dari 5",
+        )[0]
+        == "pemeriksaan_fisik"
+    )

@@ -37,6 +37,15 @@ VITAL_TERMS = re.compile(
     r"napas|respirasi|bb|tb|mmhg|kg|cm)\b|°c",
     re.I,
 )
+LAB_UNITS = re.compile(r"\d\s*(?:mg/dl|g/dl|mmol/l|u/l|iu/l)\b", re.I)
+HISTORY_MARKERS = re.compile(
+    r"\b(?:pernah|riwayat|didiagnosis|diagnosis|diagnosanya|operasi|dirawat|menjalani|"
+    r"transfusi|cuci darah)\b",
+    re.I,
+)
+ALLERGY_MARKERS = re.compile(
+    r"\b(?:alergi\w*|reaksi|gatal\w*|bentol|ruam|biduran|urtikaria)\b", re.I
+)
 LAB_TERMS = re.compile(
     r"\b(?:"
     + "|".join(
@@ -245,15 +254,34 @@ def negates(evidence: str, statement: str) -> bool:
 def reclassify(field: ClinicalField, statement: str, speaker: str) -> ClinicalField:
     # `tanda_vital` hanya untuk pengukuran vital. Nilai laboratorium menjadi penunjang,
     # pernyataan tanpa angka menjadi keluhan atau pemeriksaan sesuai penutur.
+    vital = VITAL_TERMS.search(statement) or BP.search(statement)
+    lab = LAB_TERMS.search(statement) or LAB_UNITS.search(statement)
+    if field == "pemeriksaan_fisik" and re.search(r"\d", statement):
+        if lab and not vital:
+            return "penunjang"
+        if vital:
+            return "tanda_vital"
     if field != "tanda_vital":
         return field
-    vital = VITAL_TERMS.search(statement)
-    if LAB_TERMS.search(statement) and not vital:
+    if lab and not vital:
         return "penunjang"
     if not re.search(r"\d", statement):
         return "pemeriksaan_fisik" if speaker == "dokter" else "keluhan_lain"
     if not vital:
         return "pemeriksaan_fisik"
+    return field
+
+
+def negated_field(field: ClinicalField, statement: str) -> ClinicalField:
+    # Penyangkalan bukan keluhan utama. Riwayat yang disangkal butuh penanda riwayat;
+    # tanpa itu butir adalah gejala yang disangkal. Alergi butuh penanda alergi atau obat.
+    history = HISTORY_MARKERS.search(statement)
+    if field == "keluhan_utama":
+        return "riwayat" if history else "keluhan_lain"
+    if field == "riwayat" and not history:
+        return "keluhan_lain"
+    if field == "alergi" and not (ALLERGY_MARKERS.search(statement) or DRUGS.search(statement)):
+        return "keluhan_lain"
     return field
 
 
@@ -305,6 +333,10 @@ def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> I
             and PLANNED.search(evidence)
         ) or (candidate.field == "rencana" and status != "dinegasi"):
             status = "direncanakan"
+        if status == "dinegasi":
+            field = negated_field(candidate.field, candidate.teks)
+            if field != candidate.field:
+                candidate = candidate.model_copy(update={"field": field})
         dosage = normalize_dose(candidate.dosis)
         asserted_numbers = numbers(normalize_dose(candidate.teks) + " " + dosage)
         unsupported_numbers = asserted_numbers - numbers(normalize_dose(evidence))
