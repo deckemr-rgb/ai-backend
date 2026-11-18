@@ -164,17 +164,21 @@ def report(
                 lines.append(
                     f"| `{key}` | " + " | ".join(cell(g.get(key)) for g in groups.values()) + " |"
                 )
-    fields = overall["items_by_field"]
-    if isinstance(fields, dict):
+    strict, norm = overall["items_by_field"], overall.get("fields_norm", {})
+    if isinstance(strict, dict) and isinstance(norm, dict):
         lines += [
             "",
             "## Butir per bidang",
             "",
-            "| Bidang | Presisi | Recall |",
-            "| --- | --- | --- |",
+            "| Bidang | Presisi ketat | Recall ketat | Presisi norm | Recall norm |",
+            "| --- | --- | --- | --- | --- |",
         ]
-        for field, values in sorted(fields.items()):
-            lines.append(f"| {field} | {cell(values['precision'])} | {cell(values['recall'])} |")
+        for field in sorted(set(strict) | set(norm)):
+            left, right = strict.get(field, {}), norm.get(field, {})
+            lines.append(
+                f"| {field} | {cell(left.get('precision'))} | {cell(left.get('recall'))} "
+                f"| {cell(right.get('precision'))} | {cell(right.get('recall'))} |"
+            )
     latency = overall["latency_ms"]
     if isinstance(latency, dict) and latency:
         lines += ["", "## Latensi (ms)", "", "| Tahap | p50 | p95 |", "| --- | --- | --- |"]
