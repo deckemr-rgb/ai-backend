@@ -21,12 +21,32 @@ from app.core.numbers import normalize_spoken
 TOKEN = re.compile(r"[^\W_]+")
 NUMBER = re.compile(r"\d+(?:[.,/]\d+)*")
 NEGATION = re.compile(
-    r"\b(?:tidak\b(?!\s+(?:terkontrol|terkendali|teratur|mencapai))|tanpa|"
+    r"\b(?:tidak\b(?!\s+(?:terkontrol|terkendali|teratur|mencapai|nyaman|enak))|tanpa|"
     r"belum (?:ada|minum|pernah)|menyangkal|disangkal|bukan)\b",
     re.I,
 )
 UNCERTAIN = re.compile(r"\b(?:dugaan|diduga|kemungkinan|mungkin|curiga|suspek|mengarah ke)\b", re.I)
-PLANNED = re.compile(r"\b(?:akan|nanti|kita cek|saya minta|rujuk|ulang|dijadwalkan)\b", re.I)
+PLANNED = re.compile(
+    r"\b(?:akan|nanti|kita cek|saya minta|rujuk|ulang|dijadwalkan|rencana\w*|direncanakan|"
+    r"dipertimbangkan|mempertimbangkan)\b",
+    re.I,
+)
+# Istilah tanda vital; `tanda_vital` tanpa istilah ini atau tanpa angka bukan pengukuran vital.
+VITAL_TERMS = re.compile(
+    r"\b(?:tensi\w*|tekanan darah|td|nadi\w*|suhu\w*|berat\w*|tinggi\w*|saturasi|spo2|"
+    r"napas|respirasi|bb|tb|mmhg|kg|cm)\b|°c",
+    re.I,
+)
+LAB_TERMS = re.compile(
+    r"\b(?:"
+    + "|".join(
+        re.escape(term)
+        for term, kind in sorted(lexicon.load("istilah_klinis").items(), key=lambda p: -len(p[0]))
+        if kind == "penunjang"
+    )
+    + r"|a1c)\b",
+    re.I,
+)
 BP = re.compile(r"\b(\d{2,3})\s*(?:/|per)\s*(\d{2,3})\b", re.I)
 VITAL = re.compile(r"\b(suhu|nadi)\s*(?:tubuh\s*)?(\d+(?:[.,]\d+)?)", re.I)
 UNITS = re.compile(
@@ -222,6 +242,21 @@ def negates(evidence: str, statement: str) -> bool:
     return False
 
 
+def reclassify(field: ClinicalField, statement: str, speaker: str) -> ClinicalField:
+    # `tanda_vital` hanya untuk pengukuran vital. Nilai laboratorium menjadi penunjang,
+    # pernyataan tanpa angka menjadi keluhan atau pemeriksaan sesuai penutur.
+    if field != "tanda_vital":
+        return field
+    vital = VITAL_TERMS.search(statement)
+    if LAB_TERMS.search(statement) and not vital:
+        return "penunjang"
+    if not re.search(r"\d", statement):
+        return "pemeriksaan_fisik" if speaker == "dokter" else "keluhan_lain"
+    if not vital:
+        return "pemeriksaan_fisik"
+    return field
+
+
 def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> Item:
     cited = [segments[idx] for idx in dict.fromkeys(candidate.segment_idxs) if idx in segments]
     original = " ".join(segment.text for segment in cited)
@@ -237,9 +272,15 @@ def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> I
         if evidence.endswith("?"):
             reasons.append("bukti_hanya_pertanyaan")
         speaker = cited[-1].speaker
+        field = reclassify(candidate.field, candidate.teks, speaker)
+        if field != candidate.field:
+            candidate = candidate.model_copy(update={"field": field})
         if status == "dinyatakan_dokter" and speaker != "dokter":
             status = "dilaporkan_pasien"
             reasons.append("pembicara_tidak_sesuai")
+        elif status == "dilaporkan_pasien" and speaker == "dokter":
+            # Status mengikuti segmen penutur; segmen dokter berisi pernyataan dokter.
+            status = "dinyatakan_dokter"
         negated = negates(evidence, candidate.teks)
         asserts_negation = bool(NEGATION.search(candidate.teks))
         if status == "dinegasi" and not negated:
@@ -248,7 +289,13 @@ def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> I
                 reasons.append("status_negasi_dikoreksi")
         if asserts_negation and not negated:
             reasons.append("negasi_tidak_didukung")
-        if negated and candidate.field in {"keluhan_utama", "keluhan_lain", "alergi", "diagnosis"}:
+        if negated and candidate.field in {
+            "keluhan_utama",
+            "keluhan_lain",
+            "alergi",
+            "diagnosis",
+            "riwayat",
+        }:
             status = "dinegasi"
             if not asserts_negation:
                 reasons.append("negasi_tidak_didukung")
@@ -256,7 +303,7 @@ def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> I
             candidate.field in {"penunjang", "tindakan"}
             and not negated
             and PLANNED.search(evidence)
-        ):
+        ) or (candidate.field == "rencana" and status != "dinegasi"):
             status = "direncanakan"
         dosage = normalize_dose(candidate.dosis)
         asserted_numbers = numbers(normalize_dose(candidate.teks) + " " + dosage)
