@@ -236,6 +236,10 @@ def main() -> None:
                     )
                 print(f"Selesai {case_id}", flush=True)
                 write_observations(observations_path, observed)
+    observed = [
+        row.model_copy(update={"mixed_channel": rows[row.id]["channels"] == ["mixed"]})
+        for row in observed
+    ]
     meta = {
         "name": args.name,
         "date": date.today().isoformat(),
