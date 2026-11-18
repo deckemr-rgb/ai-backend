@@ -11,6 +11,7 @@ from typing import BinaryIO, Protocol, cast
 
 from app.api.schemas import Mode, ModelState, ModelStatus, Segment, TranscribeResult
 from app.config import Settings
+from app.core.numbers import normalize_spoken
 
 SAMPLE_RATE = 16000
 MAX_SECONDS = 3600
@@ -214,6 +215,9 @@ class STTEngine:
             last_start = last_end = 0
             for segment in recognized:
                 text = segment.text.strip()
+                if mode == "":
+                    # Hanya transkrip final; pratinjau langsung tetap mentah agar awalan stabil.
+                    text = normalize_spoken(text)
                 if not text:
                     continue
                 start = max(last_start, min(duration, round(segment.start * 1000)))

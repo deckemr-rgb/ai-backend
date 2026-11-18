@@ -15,6 +15,7 @@ from app.api.schemas import (
     Missed,
     MissedKind,
 )
+from app.core.numbers import normalize_spoken
 
 TOKEN = re.compile(r"[^\W_]+")
 NUMBER = re.compile(r"\d+(?:[.,/]\d+)*")
@@ -145,10 +146,8 @@ def matched_quote(source: str, evidence: str) -> str:
 
 
 def numbers(text: str) -> set[str]:
-    normalized = re.sub(r"\b(\d+)\s+per\s+(\d+)\b", r"\1/\2", text.casefold())
-    normalized = re.sub(
-        r"\b(satu|dua|tiga|empat|lima)\b", lambda match: WORD_NUMBERS[match[0]], normalized
-    )
+    normalized = normalize_spoken(text).casefold()
+    normalized = re.sub(r"\b(\d+)\s+per\s+(\d+)\b", r"\1/\2", normalized)
     values = {match.group().replace(",", ".") for match in NUMBER.finditer(normalized)}
     return values | {part for value in values if "/" in value for part in value.split("/")}
 

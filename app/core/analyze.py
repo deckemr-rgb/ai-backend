@@ -21,6 +21,7 @@ from app.api.schemas import (
     SOAPSentence,
 )
 from app.core.llm import LLMError
+from app.core.numbers import normalize_spoken
 from app.core.validate import (
     DRUGS,
     UNCERTAIN,
@@ -227,6 +228,13 @@ def mark_conflicts(items: list[Item]) -> None:
 
 
 def analyze(request: AnalyzeRequest, provider: Provider, model_name: str) -> AnalyzeResult:
+    # Idempoten: transkrip yang sudah dinormalisasi oleh /transcribe tidak berubah.
+    request = AnalyzeRequest(
+        segments=[
+            segment.model_copy(update={"text": normalize_spoken(segment.text)})
+            for segment in request.segments
+        ]
+    )
     attempts = 0
     candidates: list[ExtractedItem] = []
     model = model_name
