@@ -1,0 +1,79 @@
+# Keputusan teknis
+
+## ADR 001 — Isolasi stack pengembangan MedVoice Frontier
+
+**Konteks.** Mesin sudah menjalankan project `medvoice-go` pada port 8090 dan 25432. Port 5173 dan 8000 juga terpakai. Docker Desktop mempunyai beberapa project aktif, sehingga pengujian baseline memerlukan volume dan nama image sendiri.
+
+**Pilihan.** Jalankan Compose dari clone ini dengan project `medvoice-frontier`, image aplikasi `medvoice-frontier-server`, API 28090, PostgreSQL 26432, dan Vite 5183. Siapkan target AI 28000 untuk fase berikutnya. Konfigurasi mesin berada di `.env` serta override Compose di direktori `.local/` yang diabaikan Git. Gunakan endpoint `docker_engine_linux` ketika konteks `desktop-linux` tidak merespons.
+
+**Alasan.** Sesi seed dan migrasi dapat dijalankan pada database baru yang terisolasi. Endpoint Docker alternatif mengembalikan daftar container aktif tanpa memerlukan restart engine.
+
+**Konsekuensi.** URL verifikasi dan perintah Compose pada mesin ini memakai pengaturan lokal. Penggunaan port pengganti dicatat bersama status verifikasi di `PROGRESS.md`.
+
+## ADR 002 — Fallback Go di host untuk orientasi
+
+**Konteks.** Build Docker untuk Go gagal mengambil manifest `golang:1.27-alpine` karena koneksi ke proxy internal Docker `192.168.65.1:3128` habis waktu. PostgreSQL 16 tersedia dari image lokal.
+
+**Pilihan.** Gunakan opsi kedua README BE untuk verifikasi orientasi jika build image terhalang. Jalankan PostgreSQL melalui Compose dan gunakan Go 1.27 di host untuk migrasi, seed, dan server.
+
+**Alasan.** Jalur ini menjalankan sumber yang sama dengan database Compose yang terisolasi dan memungkinkan pengujian login tanpa mengubah proxy global Docker.
+
+**Konsekuensi.** Bukti verifikasi memakai dua cara menjalankan backend yang dilaporkan terpisah. Build image BE masih memerlukan jalur registry yang berfungsi.
+
+## ADR 003 — Gunakan drive D untuk paket dan artefak pengembangan
+
+**Konteks.** Pemasangan paket FE di drive C menemui `ENOSPC`. Drive D menyediakan ruang untuk cache kompilasi, dependensi, dan runtime GPU.
+
+**Pilihan.** Simpan runtime portabel dan hasil build backend di `D:\MedVoice-Tools`. Untuk pemasangan FE, gunakan salinan `git archive` dari commit `1ee44a5` beserta konfigurasi pengembangan lokal pada drive yang sama.
+
+**Alasan.** Kode tetap berasal dari kedua commit yang diminta, dan uji bisa dilanjutkan ketika drive C hampir penuh.
+
+**Konsekuensi.** Salinan FE perlu diperbarui bila sumber di clone berubah. Runtime CUDA memerlukan direktori `bin` paket NVIDIA pada `PATH` proses pemakainya.
+
+## ADR 004 — Pisahkan transkripsi nyata dan analisis tiruan
+
+**Konteks.** Fase 2 menguji STT dengan audio fiktif. Analisis nyata mulai pada fase berikutnya. UI dan pipeline Go sudah mempunyai jalur pengisian manual.
+
+**Pilihan.** `AI_PROVIDER=fake` menjalankan fixture deterministik. `AI_PROVIDER=local` membaca snapshot Whisper dari disk, mengembalikan transkrip nyata, dan menandai analisis untuk pengisian manual. Uji lokal memakai stack cadangan pada port UI 5184, API 28091, dan AI 28001.
+
+**Alasan.** Tim dapat memeriksa transkrip nyata di UI sambil menjaga keluaran fixture tetap tersedia untuk pengujian kontrak. Snapshot terpisah memudahkan perbandingan turbo dan large-v3 dengan referensi yang sama.
+
+**Konsekuensi.** Model dimuat secara lazy dan `/unload` melepas referensi pada model. Ukuran penyimpanan mengikuti bobot FP16 di disk, sementara CTranslate2 mengatur tipe komputasi saat memuat model. Unduhan memakai [kartu model turbo](https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo) dan [kartu model large-v3](https://huggingface.co/Systran/faster-whisper-large-v3), keduanya berlabel MIT pada sumbernya.
+
+## ADR 005 — Analisis dengan Ollama lokal dan penyusunan SOAP deterministik
+
+**Konteks.** Transkripsi dan ekstraksi berbagi GPU RTX 4060 dengan memori sekitar 8 GiB. Draf klinis perlu menyertakan tautan ke bukti transkrip.
+
+**Pilihan.** Gunakan Qwen2.5 7B Q4_K_M untuk verifikasi awal ekstraksi dengan skema JSON. Batasi koneksi ke origin lokal, atur suhu sampling ke nol, dan jadwalkan pelepasan STT sebelum ekstraksi. Penyusun SOAP memakai butir dan putusan validator untuk membentuk kalimat yang bertaut ke kutipan.
+
+**Alasan.** Keluaran terstruktur mempermudah validasi dan jalur pengisian manual ketika respons tidak dapat dipakai. Pemisahan tahap model mengurangi tekanan memori dan memungkinkan pemeriksaan bukti secara deterministik.
+
+**Konsekuensi.** Pemuatan ulang model ikut memengaruhi latensi dingin. Sinonim yang belum dicakup validator dapat memerlukan tinjauan. Pemilihan model untuk demo dilakukan setelah evaluasi lebih luas. [Skema keluaran Ollama](https://docs.ollama.com/capabilities/structured-outputs) dan [model Qwen2.5 7B Q4_K_M](https://ollama.com/library/qwen2.5:7b-instruct-q4_K_M).
+
+## ADR 006 — Pilihan kutipan dari sumber
+
+**Konteks.** Qwen mengubah kutipan dan memilih indeks terpisah. Validator menolak kutipan yang tidak ditemukan pada segmen terpilih.
+
+**Pilihan.** Sediakan `quote_id` untuk setiap kalimat sumber dan pasangan pertanyaan dengan jawaban yang langsung mengikutinya. Layanan mengisi kutipan dan indeks dari identitas yang dipilih, lalu memvalidasi pernyataan. Potongan transkrip berisi maksimal sepuluh segmen dengan satu bagian tumpang tindih.
+
+**Alasan.** Tautan sumber dapat dibuat melalui satu pilihan dan diuji ulang secara deterministik. Jendela pendek juga membatasi jumlah butir yang harus dihasilkan model dalam satu respons.
+
+**Konsekuensi.** Model perlu memilih kutipan yang tepat dan tetap dapat mengabaikan fakta. Percobaan dengan versi prompt berbeda harus dicatat terpisah. Skenario A–C diperiksa kembali dengan satu hash prompt untuk penilaian akhir.
+
+## ADR 007 — Pratinjau PCM dan LocalAgreement-2
+
+**Konteks.** Go meneruskan PCM16LE dari AudioWorklet dan dua kanal maksimum. Pratinjau berbagi GPU dengan transkripsi penuh dan ekstraksi.
+
+**Pilihan.** Paket PCM ditampung selama ucapan di memori. Buffer awal 600 ms memicu inferensi pertama. Inferensi berikutnya mempertahankan kata awal yang konsisten pada dua pemutaran. Setelah `end`, inferensi terakhir menyusun teks final dengan awalan stabil. Slot GPU dijaga sampai thread selesai. Batas buffer 15 detik sejalan dengan batas pekerjaan interaktif.
+
+**Alasan.** Protokol dan kanal sesuai Go dan Vue yang sudah digunakan. Pemrosesan pratinjau memakai kontainer WAV di memori sehingga tidak menunggu penulisan audio ke disk.
+
+**Konsekuensi.** Beban konkuren dapat membuat pratinjau sementara tidak tersedia. Rekaman penuh tetap mengikuti jalur MediaRecorder. Target partial 1,5 detik tercapai pada satu dari dua sampel sintetis awal. [Laporan kedua](../eval/reports/2026-11-18-live-turbo-percobaan-2.json)
+
+## ADR 008 — Qwen2.5 7B sebagai pilihan demo lokal
+
+**Konteks.** Pemilihan awal memakai jangkar yang sama pada A–C dan pemeriksaan bukti deterministik. Dataset dengan tinjauan klinis masih menunggu pengumpulan.
+
+**Pilihan.** Pertahankan `qwen2.5:7b-instruct-q4_K_M` untuk demo lokal. Qwen memenuhi 12 dari 12 jangkar dalam total 101,687 detik. `llama3.1:8b-instruct-q4_K_M` memenuhi 8 dari 12 dalam 346,609 detik. Kedua model mencapai 3 dari 3 untuk probe Terlewat.
+
+**Konsekuensi.** Pilihan ini berlaku untuk fixture dan pengembangan. Ini perlu ditinjau ulang setelah uji rekaman bertinjau, termasuk kesalahan kutipan, negasi, dan variasi bahasa. [Perbandingan LLM](../eval/reports/2026-11-18-perbandingan-llm-fiktif.md)

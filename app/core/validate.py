@@ -1,0 +1,321 @@
+import re
+from bisect import bisect_right
+from collections.abc import Iterable
+from typing import Literal
+
+from pydantic import Field
+from rapidfuzz.fuzz import partial_ratio_alignment
+
+from app.api.schemas import (
+    AnalyzeSegment,
+    ClinicalField,
+    Contract,
+    Item,
+    ItemStatus,
+    Missed,
+    MissedKind,
+)
+
+TOKEN = re.compile(r"[^\W_]+")
+NUMBER = re.compile(r"\d+(?:[.,/]\d+)*")
+NEGATION = re.compile(
+    r"\b(?:tidak\b(?!\s+(?:terkontrol|terkendali|teratur|mencapai))|tanpa|"
+    r"belum (?:ada|minum|pernah)|menyangkal|disangkal|bukan)\b",
+    re.I,
+)
+UNCERTAIN = re.compile(r"\b(?:dugaan|diduga|kemungkinan|mungkin|curiga|suspek|mengarah ke)\b", re.I)
+PLANNED = re.compile(r"\b(?:akan|nanti|kita cek|saya minta|rujuk|ulang|dijadwalkan)\b", re.I)
+BP = re.compile(r"\b(\d{2,3})\s*(?:/|per)\s*(\d{2,3})\b", re.I)
+VITAL = re.compile(r"\b(suhu|nadi)\s*(?:tubuh\s*)?(\d+(?:[.,]\d+)?)", re.I)
+UNITS = re.compile(
+    r"\b\d+(?:[.,]\d+)?\s*(?:mg|miligram|mcg|mikrogram|ml|mili|mililiter|"
+    r"mmhg|kg|kilo|persen|x/menit|kali per menit|tablet|iu|°c)\b|\d+(?:[.,]\d+)?\s*%",
+    re.I,
+)
+DRUGS = re.compile(
+    r"\b(?:amlodipin|metformin|parasetamol|amoksisilin|clopidogrel|atorvastatin)\b", re.I
+)
+VOCAB = re.compile(r"\b(?:hba1c|gds|gdp|monofilamen|trombosit|kreatinin|profil lipid)\b", re.I)
+SYNONYMS = {
+    "miligram": "mg",
+    "mikrogram": "mcg",
+    "mililiter": "ml",
+    "mili": "ml",
+    "kilo": "kg",
+    "persen": "%",
+    "amlodipine": "amlodipin",
+    "paracetamol": "parasetamol",
+}
+WORD_NUMBERS = {"satu": "1", "dua": "2", "tiga": "3", "empat": "4", "lima": "5"}
+COMMON = set(
+    "pasien dokter melaporkan dilaporkan menyebutkan mengatakan keluhan mengeluh merasa "
+    "terdapat ditemukan tercatat hasil untuk yang pada di ke dari selama dalam mulai sejak "
+    "dengan dan atau ada tidak tanpa menyangkal disangkal diagnosis dugaan diduga waktu "
+    "adalah pernah kondisi masih akan ini itu per dilakukan direncanakan".split()
+)
+ALIASES = (
+    SYNONYMS
+    | WORD_NUMBERS
+    | {
+        "tensinya": "tensi",
+        "td": "tensi",
+        "tekanannya": "tensi",
+        "suhunya": "suhu",
+        "nadinya": "nadi",
+    }
+)
+PATTERNS: tuple[tuple[MissedKind, re.Pattern[str]], ...] = (
+    ("obat", DRUGS),
+    ("angka_satuan", BP),
+    ("angka_satuan", UNITS),
+    ("istilah_vocab", VOCAB),
+)
+UNSUPPORTED_FACTS = {
+    "bukti_hanya_pertanyaan",
+    "dosis_tidak_didukung",
+    "negasi_tidak_didukung",
+    "angka_tidak_didukung",
+    "nama_obat_tidak_didukung",
+    "teks_tidak_didukung",
+}
+
+
+class ClinicalStatement(Contract):
+    field: ClinicalField
+    status: ItemStatus
+    teks: str = Field(min_length=1, max_length=700)
+    nama: str = Field(default="", max_length=200)
+    dosis: str = Field(default="", max_length=200)
+
+
+class ExtractedItem(ClinicalStatement):
+    evidence: str = Field(min_length=1, max_length=1600)
+    segment_idxs: list[int] = Field(min_length=1, max_length=8)
+
+
+def normalize(text: str) -> str:
+    return " ".join(token.group().casefold() for token in TOKEN.finditer(text))
+
+
+def normalize_dose(text: str) -> str:
+    def substitute(match: re.Match[str]) -> str:
+        return SYNONYMS.get(match[0].casefold(), match[0])
+
+    text = re.sub(r"\b(?:miligram|mikrogram|mililiter|mili)\b", substitute, text, flags=re.I)
+    text = re.sub(r"\bper\s+(\d+)\s+jam\b", r"setiap \1 jam", text, flags=re.I)
+    return re.sub(
+        r"\b(satu|dua|tiga|empat|lima|\d+)\s+kali sehari\b",
+        lambda match: WORD_NUMBERS.get(match[1].casefold(), match[1]) + "x/hari",
+        text.strip(),
+        flags=re.I,
+    )
+
+
+def matched_quote(source: str, evidence: str) -> str:
+    tokens = list(TOKEN.finditer(source))
+    words = [token.group().casefold() for token in tokens]
+    haystack = " ".join(words)
+    needle = normalize(evidence)
+    if not needle or not haystack:
+        return ""
+    exact = haystack.find(needle)
+    if (
+        exact >= 0
+        and not (exact and haystack[exact - 1] != " ")
+        and (exact + len(needle) == len(haystack) or haystack[exact + len(needle)] == " ")
+    ):
+        left, right = exact, exact + len(needle)
+    else:
+        alignment = partial_ratio_alignment(needle, haystack, score_cutoff=90)
+        if alignment is None or len(needle) < 12:
+            return ""
+        if alignment.dest_end - alignment.dest_start < len(needle) * 0.9:
+            return ""
+        left, right = alignment.dest_start, alignment.dest_end
+    starts = [0]
+    for word in words[:-1]:
+        starts.append(starts[-1] + len(word) + 1)
+    start = tokens[bisect_right(starts, left) - 1].start()
+    end = tokens[bisect_right(starts, right - 1) - 1].end()
+    if trailing_question := re.match(r"^[^.!?]*\?", source[end:]):
+        end += trailing_question.end()
+    elif trailing_percent := re.match(r"\s*%", source[end:]):
+        end += trailing_percent.end()
+    return source[start:end]
+
+
+def numbers(text: str) -> set[str]:
+    normalized = re.sub(r"\b(\d+)\s+per\s+(\d+)\b", r"\1/\2", text.casefold())
+    normalized = re.sub(
+        r"\b(satu|dua|tiga|empat|lima)\b", lambda match: WORD_NUMBERS[match[0]], normalized
+    )
+    values = {match.group().replace(",", ".") for match in NUMBER.finditer(normalized)}
+    return values | {part for value in values if "/" in value for part in value.split("/")}
+
+
+def unusual_vital(text: str) -> bool:
+    for reading in BP.finditer(text):
+        systolic, diastolic = int(reading[1]), int(reading[2])
+        if not (20 <= diastolic <= systolic <= 320):
+            return True
+    for reading in VITAL.finditer(text):
+        value = float(reading[2].replace(",", "."))
+        if reading[1].casefold() == "suhu" and not (20 <= value <= 48):
+            return True
+        if reading[1].casefold() == "nadi" and not (10 <= value <= 350):
+            return True
+    return False
+
+
+def facts(text: str) -> set[str]:
+    text = re.sub(r"\btekanan darah\b", "tensi", text.casefold().replace("%", " persen"))
+    return {
+        ALIASES.get(word, word)
+        for word in normalize(text).split()
+        if word not in COMMON and not word.isdecimal()
+    }
+
+
+def negates(evidence: str, statement: str) -> bool:
+    focus = facts(statement)
+    if not focus:
+        return False
+    previous = ""
+    for clause in re.split(r"[.!?;]|\b(?:tetapi|namun)\b|\bdan (?=tidak\s)", evidence):
+        match = NEGATION.search(clause)
+        if match is not None:
+            current = facts(clause)
+            if focus & current or (not current - {"dok"} and focus & facts(previous)):
+                return True
+        previous = clause
+    return False
+
+
+def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> Item:
+    cited = [segments[idx] for idx in dict.fromkeys(candidate.segment_idxs) if idx in segments]
+    original = " ".join(segment.text for segment in cited)
+    evidence = matched_quote(original, candidate.evidence)
+    reasons: list[str] = []
+    verdict: Literal["diterima", "ditandai", "ditolak"] = "diterima"
+    status = candidate.status
+    name = candidate.nama.strip()
+    if not evidence or len(cited) != len(set(candidate.segment_idxs)):
+        verdict = "ditolak"
+        reasons.append("bukti_tidak_ditemukan")
+    else:
+        if evidence.endswith("?"):
+            reasons.append("bukti_hanya_pertanyaan")
+        speaker = cited[-1].speaker
+        if status == "dinyatakan_dokter" and speaker != "dokter":
+            status = "dilaporkan_pasien"
+            reasons.append("pembicara_tidak_sesuai")
+        negated = negates(evidence, candidate.teks)
+        asserts_negation = bool(NEGATION.search(candidate.teks))
+        if status == "dinegasi" and not negated:
+            status = "dinyatakan_dokter" if speaker == "dokter" else "dilaporkan_pasien"
+            if not asserts_negation:
+                reasons.append("status_negasi_dikoreksi")
+        if asserts_negation and not negated:
+            reasons.append("negasi_tidak_didukung")
+        if negated and candidate.field in {"keluhan_utama", "keluhan_lain", "alergi", "diagnosis"}:
+            status = "dinegasi"
+            if not asserts_negation:
+                reasons.append("negasi_tidak_didukung")
+        if (
+            candidate.field in {"penunjang", "tindakan"}
+            and not negated
+            and PLANNED.search(evidence)
+        ):
+            status = "direncanakan"
+        dosage = normalize_dose(candidate.dosis)
+        unsupported_numbers = numbers(candidate.teks + " " + dosage) - numbers(evidence)
+        if unsupported_numbers or (
+            candidate.field == "tanda_vital"
+            and set(BP.findall(candidate.teks)) - set(BP.findall(evidence))
+        ):
+            reasons.append("angka_tidak_didukung")
+        if candidate.field == "obat":
+            supported = facts(normalize_dose(evidence))
+            asserted = facts(normalize_dose(candidate.teks))
+        else:
+            supported = facts(evidence)
+            asserted = facts(candidate.teks)
+        if BP.search(evidence) and "tensi" in supported:
+            supported.add("mmhg")
+        if asserted - supported:
+            reasons.append("teks_tidak_didukung")
+        if candidate.field == "tanda_vital" and unusual_vital(candidate.teks):
+            reasons.append("tanda_vital_di_luar_batas")
+        if candidate.field == "obat":
+            drugs = {match[0].casefold() for match in DRUGS.finditer(candidate.teks)}
+            supported_drugs = {match[0].casefold() for match in DRUGS.finditer(evidence)}
+            provided_drugs = {match[0].casefold() for match in DRUGS.finditer(name)}
+            if (
+                len(drugs) == 1
+                and drugs <= supported_drugs
+                and (not name or provided_drugs == drugs)
+            ):
+                name = next(iter(drugs))
+            if (
+                not name
+                or len(drugs) > 1
+                or f" {normalize(name)} " not in f" {normalize(evidence)} "
+            ):
+                reasons.append("nama_obat_tidak_didukung")
+            elif not DRUGS.fullmatch(normalize(name)):
+                reasons.append("obat_belum_dikenal")
+            if set(normalize(dosage).split()) - set(normalize(normalize_dose(evidence)).split()):
+                reasons.append("dosis_tidak_didukung")
+        if reasons:
+            verdict = "ditandai"
+    return Item(
+        field=candidate.field,
+        status=status,
+        teks=candidate.teks.strip(),
+        nama=name if candidate.field == "obat" else "",
+        dosis=normalize_dose(candidate.dosis) if candidate.field == "obat" else "",
+        evidence=evidence,
+        segment_idxs=[segment.idx for segment in cited],
+        start_ms=min((segment.start_ms for segment in cited), default=0),
+        end_ms=max((segment.end_ms for segment in cited), default=0),
+        verdict=verdict,
+        reasons=reasons,
+    )
+
+
+def mention_key(text: str) -> str:
+    pressure = re.sub(r"(?<=\d)\s+per\s+(?=\d)", "/", text)
+    return f" {normalize(normalize_dose(pressure).replace('%', ' persen'))} "
+
+
+def omissions(items: Iterable[Item], segments: list[AnalyzeSegment]) -> list[Missed]:
+    covered: dict[int, list[tuple[str, str]]] = {}
+    for item in items:
+        if item.verdict != "ditolak" and not UNSUPPORTED_FACTS.intersection(item.reasons):
+            contents = mention_key(f"{item.teks} {item.nama} {item.dosis}")
+            for idx in item.segment_idxs:
+                covered.setdefault(idx, []).append((mention_key(item.evidence), contents))
+    missed: list[Missed] = []
+    for segment in segments:
+        spans: list[tuple[int, int]] = []
+        for kind, pattern in PATTERNS:
+            for match in pattern.finditer(segment.text):
+                mention = match[0]
+                if any(begin <= match.start() < end for begin, end in spans):
+                    continue
+                spans.append(match.span())
+                key = mention_key(mention)
+                if not any(
+                    key in evidence and key in contents
+                    for evidence, contents in covered.get(segment.idx, [])
+                ):
+                    missed.append(
+                        Missed(
+                            kind=kind,
+                            mention=mention,
+                            segment_idx=segment.idx,
+                            start_ms=segment.start_ms,
+                            end_ms=segment.end_ms,
+                        )
+                    )
+    return missed

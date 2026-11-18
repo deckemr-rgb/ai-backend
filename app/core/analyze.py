@@ -1,0 +1,314 @@
+import json
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from hashlib import sha256
+from itertools import pairwise
+from pathlib import Path
+from time import monotonic
+from typing import Any, Protocol
+
+from pydantic import Field, ValidationError
+
+from app.api.schemas import (
+    AnalyzeRequest,
+    AnalyzeResult,
+    AnalyzeSegment,
+    ClinicalField,
+    Contract,
+    Item,
+    Section,
+    SOAPSentence,
+)
+from app.core.llm import LLMError
+from app.core.validate import (
+    DRUGS,
+    UNCERTAIN,
+    UNITS,
+    UNSUPPORTED_FACTS,
+    ClinicalStatement,
+    ExtractedItem,
+    facts,
+    normalize,
+    omissions,
+    validate,
+)
+
+PROMPT = (Path(__file__).resolve().parents[1] / "prompts" / "extract_v1.md").read_text(
+    encoding="utf-8"
+)
+PROMPT_VERSION = sha256(PROMPT.encode()).hexdigest()
+SECTION: dict[ClinicalField, Section] = {
+    "keluhan_utama": "S",
+    "keluhan_lain": "S",
+    "riwayat": "S",
+    "alergi": "S",
+    "tanda_vital": "O",
+    "pemeriksaan_fisik": "O",
+    "penunjang": "O",
+    "diagnosis": "A",
+    "obat": "P",
+    "tindakan": "P",
+    "edukasi": "P",
+    "rencana": "P",
+}
+SECTIONS: tuple[Section, ...] = ("S", "O", "A", "P")
+
+
+class Provider(Protocol):
+    def identify(self) -> str: ...
+    def generate(self, prompt: str, data: str, schema: dict[str, Any]) -> str: ...
+    def unload(self) -> None: ...
+
+
+class QuoteSelection(ClinicalStatement):
+    quote_id: str = Field(pattern=r"^q[0-9]+$")
+
+
+class Extraction(Contract):
+    items: list[QuoteSelection] = Field(max_length=60)
+
+
+@dataclass(frozen=True)
+class Quote:
+    text: str
+    segments: tuple[AnalyzeSegment, ...]
+
+
+def windows(segments: list[AnalyzeSegment]) -> Iterable[list[AnalyzeSegment]]:
+    window: list[AnalyzeSegment] = []
+    characters = 0
+    for segment in segments:
+        fragments = segment.text.splitlines() or [segment.text]
+        for fragment in fragments:
+            for start in range(0, len(fragment), 1500):
+                part = fragment[start : start + 1500]
+                if not part.strip():
+                    continue
+                if window and (characters + len(part) > 3600 or len(window) == 10):
+                    yield window
+                    window = [window[-1]] if len(window[-1].text) + len(part) <= 3600 else []
+                    characters = sum(len(item.text) for item in window)
+                window.append(segment.model_copy(update={"text": part}))
+                characters += len(part)
+    if window:
+        yield window
+
+
+def evidence_quotes(window: list[AnalyzeSegment]) -> dict[str, Quote]:
+    quotes: list[Quote] = []
+    previous: Quote | None = None
+    for segment in window:
+        text = segment.text.strip()
+        sentences = re.split(r"(?<=[.!?])\s+", text)
+        for sentence in sentences:
+            if not sentence:
+                continue
+            if sentence.endswith("?"):
+                question = (
+                    f"{previous.text} {sentence}"
+                    if previous and previous.segments == (segment,)
+                    else sentence
+                )
+                previous = Quote(question if len(question) <= 1500 else sentence, (segment,))
+                continue
+            quotes.extend(Quote(clause, (segment,)) for clause in medication_clauses(sentence))
+            if previous:
+                combined = f"{previous.text} {sentence}"
+                if len(combined) <= 1600:
+                    sources = previous.segments
+                    if sources[-1] != segment:
+                        sources += (segment,)
+                    quotes.append(Quote(combined, sources))
+                previous = None
+    return {f"q{index}": quote for index, quote in enumerate(quotes)}
+
+
+def medication_clauses(sentence: str) -> list[str]:
+    # Bila sumber memuat daftar terapi lanjutan, pisahkan hanya nama dengan dosis eksplisit.
+    names = list(DRUGS.finditer(sentence))
+    if (
+        len(names) < 2
+        or names[0].start() != 0
+        or not re.search(r"\b(?:diteruskan|dilanjutkan)\.?$", sentence, re.I)
+        or re.search(
+            r"\b(?:tidak|belum|jangan|bukan|tanpa|kecuali|bila|jika|atau)\b", sentence, re.I
+        )
+    ):
+        return [sentence]
+    clauses = []
+    for current, following in pairwise(names):
+        between = sentence[current.end() : following.start()]
+        separator = re.search(r"(?:,?\s+dan|,)\s*$", between, re.I)
+        if not separator or not UNITS.search(between[: separator.start()]):
+            return [sentence]
+        clauses.append(sentence[current.start() : current.end() + separator.start()].strip())
+    last = sentence[names[-1].start() :]
+    if not UNITS.search(last):
+        return [sentence]
+    return [*clauses, last]
+
+
+def extraction_schema(quotes: dict[str, Quote]) -> dict[str, Any]:
+    schema = Extraction.model_json_schema()
+    properties = schema["$defs"]["QuoteSelection"]["properties"]
+    quote_id = properties.pop("quote_id")
+    quote_id["enum"] = list(quotes)
+    schema["$defs"]["QuoteSelection"]["properties"] = {"quote_id": quote_id, **properties}
+    return schema
+
+
+def compose_soap(items: list[Item]) -> list[SOAPSentence]:
+    rows: dict[Section, list[SOAPSentence]] = {section: [] for section in SECTIONS}
+    for index, item in enumerate(items):
+        if item.verdict == "ditolak" or set(item.reasons) & UNSUPPORTED_FACTS or not item.teks:
+            continue
+        section = SECTION[item.field]
+        if item.status == "direncanakan" and section == "O":
+            section = "P"
+        suspicion = item.field == "diagnosis" and (
+            item.status == "dilaporkan_pasien" or bool(UNCERTAIN.search(item.evidence))
+        )
+        text = item.teks if item.teks.endswith((".", "!", "?")) else f"{item.teks}."
+        rows[section].append(
+            SOAPSentence(
+                section=section,
+                idx=len(rows[section]),
+                text=text,
+                evidence_item_indexes=[index],
+                is_ai_suspicion=suspicion,
+                flagged=item.verdict == "ditandai",
+            ),
+        )
+    return [
+        sentence
+        for section in SECTIONS
+        for sentence in (
+            rows[section]
+            or [
+                SOAPSentence(
+                    section=section,
+                    idx=0,
+                    text="Tidak disebutkan",
+                    evidence_item_indexes=[],
+                )
+            ]
+        )
+    ]
+
+
+def manual(model: str, attempts: int) -> AnalyzeResult:
+    return AnalyzeResult(
+        model=model,
+        prompt_version=PROMPT_VERSION,
+        attempts=attempts,
+        manual=True,
+        dropped=0,
+        low_quality=True,
+        items=[],
+        missed=[],
+        codes=[],
+        codes_error="",
+        soap=[],
+    )
+
+
+def mark_conflicts(items: list[Item]) -> None:
+    groups: dict[tuple[str, frozenset[str]], list[Item]] = {}
+    for item in items:
+        concepts = frozenset(facts(item.teks))
+        if concepts and item.verdict != "ditolak" and item.status != "direncanakan":
+            groups.setdefault((item.field, concepts), []).append(item)
+    for group in groups.values():
+        if len({item.status == "dinegasi" for item in group}) == 2:
+            for item in group:
+                item.verdict = "ditandai"
+                item.reasons.append("pernyataan_bertentangan")
+
+
+def analyze(request: AnalyzeRequest, provider: Provider, model_name: str) -> AnalyzeResult:
+    attempts = 0
+    candidates: list[ExtractedItem] = []
+    model = model_name
+    started = monotonic()
+    try:
+        model = provider.identify()
+        for window in windows(request.segments):
+            quotes = evidence_quotes(window)
+            if not quotes:
+                continue
+            schema = extraction_schema(quotes)
+            data = json.dumps(
+                [
+                    {
+                        "quote_id": quote_id,
+                        "speaker": [segment.speaker for segment in quote.segments],
+                        "text": quote.text,
+                    }
+                    for quote_id, quote in quotes.items()
+                ],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            feedback = ""
+            for attempt in range(1, 4):
+                if monotonic() - started >= 780:
+                    return manual(model, attempts)
+                attempts = max(attempts, attempt)
+                try:
+                    response = provider.generate(PROMPT + feedback, data, schema)
+                    batch = Extraction.model_validate_json(response)
+                except ValidationError:
+                    feedback = "\nRespons sebelumnya gagal validasi. Kembalikan objek sesuai skema."
+                else:
+                    if any(item.quote_id not in quotes for item in batch.items):
+                        feedback = (
+                            "\nSalah satu quote_id tidak tersedia. Pakai quote_id dari masukan."
+                        )
+                        continue
+                    candidates.extend(
+                        ExtractedItem(
+                            **item.model_dump(exclude={"quote_id"}),
+                            evidence=quotes[item.quote_id].text,
+                            segment_idxs=[
+                                segment.idx for segment in quotes[item.quote_id].segments
+                            ],
+                        )
+                        for item in batch.items
+                    )
+                    break
+            else:
+                return manual(model, attempts)
+    except LLMError:
+        return manual(model, attempts)
+    finally:
+        try:
+            provider.unload()
+        except LLMError:
+            pass
+
+    segments = {segment.idx: segment for segment in request.segments}
+    unique: dict[tuple[str, str, str], Item] = {}
+    rank = {"ditolak": 0, "ditandai": 1, "diterima": 2}
+    for candidate in candidates:
+        item = validate(candidate, segments)
+        key = (item.field, item.status, normalize(item.teks))
+        if key not in unique or rank[item.verdict] > rank[unique[key].verdict]:
+            unique[key] = item
+    items = list(unique.values())
+    mark_conflicts(items)
+    dropped = sum(item.verdict == "ditolak" for item in items)
+    transcript_words = sum(len(normalize(segment.text).split()) for segment in request.segments)
+    return AnalyzeResult(
+        model=model,
+        prompt_version=PROMPT_VERSION,
+        attempts=attempts,
+        manual=False,
+        dropped=dropped,
+        low_quality=transcript_words < 12 or len(items) < 2 or dropped > len(items) / 3,
+        items=items,
+        missed=omissions(items, request.segments),
+        codes=[],
+        codes_error="terminology_not_loaded",
+        soap=compose_soap(items),
+    )
