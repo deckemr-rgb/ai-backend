@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 
 const seed = readFileSync(new URL("../../BE-MEDVOICE/cmd/seed/main.go", import.meta.url), "utf8");
 const credentials = { username: "budi@rs-saya.example", password: seed.match(/passDoctor\s*=\s*"([^"]+)"/)?.[1] };
@@ -28,8 +28,17 @@ async function startRecording(page, manual) {
 
 async function stopRecording(page) {
   await page.getByTestId("stop").click();
+  // Waktu tunggu yang dilihat dokter: klik konfirmasi Selesai sampai layar review tampil.
+  const started = Date.now();
   await page.getByTestId("stop-confirm").click();
   await expect(page.getByRole("tab", { name: "SOAP", exact: true })).toBeVisible({ timeout: 390_000 });
+  const seconds = (Date.now() - started) / 1000;
+  console.log(`WAKTU_SELESAI_KE_REVIEW_DETIK=${seconds.toFixed(1)}`);
+  if (process.env.MEDVOICE_TIMING_FILE) {
+    const row = { seconds, audio: process.env.MEDVOICE_FAKE_MIC_WAV, at: new Date().toISOString() };
+    appendFileSync(process.env.MEDVOICE_TIMING_FILE, JSON.stringify(row) + "
+");
+  }
 }
 
 async function finishReview(page) {
