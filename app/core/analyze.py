@@ -227,6 +227,42 @@ def mark_conflicts(items: list[Item]) -> None:
                 item.reasons.append("pernyataan_bertentangan")
 
 
+def cite(selection: QuoteSelection, quote: Quote) -> ExtractedItem:
+    return ExtractedItem(
+        **selection.model_dump(exclude={"quote_id"}),
+        evidence=quote.text,
+        segment_idxs=[segment.idx for segment in quote.segments],
+    )
+
+
+def unsupported(item: Item) -> int:
+    return len(UNSUPPORTED_FACTS.intersection(item.reasons)) + (item.verdict == "ditolak") * 10
+
+
+def reanchor(
+    selection: QuoteSelection, quotes: dict[str, Quote], segments: dict[int, AnalyzeSegment]
+) -> ExtractedItem:
+    # Model kadang menunjuk kalimat di sebelah fakta. Bila kutipan pilihan tidak mendukung
+    # butir, pilih kutipan lain di jendela yang sama dengan dukungan lebih baik.
+    # Bukti tetap verbatim; butir yang tidak didukung kutipan mana pun tetap ditandai.
+    chosen = cite(selection, quotes[selection.quote_id])
+    baseline = unsupported(validate(chosen, segments))
+    if not baseline:
+        return chosen
+    order = list(quotes)
+    origin = order.index(selection.quote_id)
+    best: tuple[int, int, int, ExtractedItem] | None = None
+    for position, quote_id in enumerate(order):
+        if quote_id == selection.quote_id:
+            continue
+        candidate = cite(selection, quotes[quote_id])
+        checked = validate(candidate, segments)
+        rank = (unsupported(checked), len(checked.reasons), abs(position - origin), candidate)
+        if rank[0] < baseline and (best is None or rank[:3] < best[:3]):
+            best = rank
+    return chosen if best is None else best[3]
+
+
 def analyze(request: AnalyzeRequest, provider: Provider, model_name: str) -> AnalyzeResult:
     # Idempoten: transkrip yang sudah dinormalisasi oleh /transcribe tidak berubah.
     request = AnalyzeRequest(
@@ -235,6 +271,7 @@ def analyze(request: AnalyzeRequest, provider: Provider, model_name: str) -> Ana
             for segment in request.segments
         ]
     )
+    segments = {segment.idx: segment for segment in request.segments}
     attempts = 0
     candidates: list[ExtractedItem] = []
     model = model_name
@@ -274,16 +311,7 @@ def analyze(request: AnalyzeRequest, provider: Provider, model_name: str) -> Ana
                             "\nSalah satu quote_id tidak tersedia. Pakai quote_id dari masukan."
                         )
                         continue
-                    candidates.extend(
-                        ExtractedItem(
-                            **item.model_dump(exclude={"quote_id"}),
-                            evidence=quotes[item.quote_id].text,
-                            segment_idxs=[
-                                segment.idx for segment in quotes[item.quote_id].segments
-                            ],
-                        )
-                        for item in batch.items
-                    )
+                    candidates.extend(reanchor(item, quotes, segments) for item in batch.items)
                     break
             else:
                 return manual(model, attempts)
@@ -295,7 +323,6 @@ def analyze(request: AnalyzeRequest, provider: Provider, model_name: str) -> Ana
         except LLMError:
             pass
 
-    segments = {segment.idx: segment for segment in request.segments}
     unique: dict[tuple[str, str, str], Item] = {}
     rank = {"ditolak": 0, "ditandai": 1, "diterima": 2}
     for candidate in candidates:
