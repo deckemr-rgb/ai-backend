@@ -1,4 +1,5 @@
 import json
+import time
 from typing import Any
 
 from app.api.schemas import AnalyzeRequest, AnalyzeSegment, Speaker
@@ -133,3 +134,34 @@ def test_unsupported_item_without_better_quote_stays_flagged() -> None:
     result = analyze(AnalyzeRequest(segments=[source]), llm, "uji")
     [item] = result.items
     assert "angka_tidak_didukung" in item.reasons
+
+
+class HeldOllama(QuotePicker):
+    """LLM tiruan yang menahan respons seperti Ollama dingin atau macet."""
+
+    def __init__(self, hold: float) -> None:
+        super().__init__([])
+        self.hold = hold
+        self.released = False
+
+    def generate(self, prompt: str, data: str, schema: dict[str, Any]) -> str:
+        time.sleep(self.hold)
+        return json.dumps({"items": []})
+
+    def unload(self) -> None:
+        self.released = True
+
+
+def test_ollama_timeout_falls_back_to_manual() -> None:
+    llm = HeldOllama(hold=5)
+    started = time.monotonic()
+    result = analyze(
+        AnalyzeRequest(segments=[segment(0, "Pasien demam tiga hari.", "pasien")]),
+        llm,
+        "uji",
+        budget_seconds=0.5,
+    )
+    elapsed = time.monotonic() - started
+    assert result.manual and not result.items
+    assert elapsed < 1.5
+    assert llm.released

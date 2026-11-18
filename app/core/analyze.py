@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
+from threading import Thread
 from time import monotonic
 from typing import Any, Protocol
 
@@ -263,7 +264,40 @@ def reanchor(
     return chosen if best is None else best[3]
 
 
-def analyze(request: AnalyzeRequest, provider: Provider, model_name: str) -> AnalyzeResult:
+class AnalysisTimeout(Exception):
+    pass
+
+
+def generate_within(
+    provider: Provider, prompt: str, data: str, schema: dict[str, Any], seconds: float
+) -> str:
+    # Ollama yang menahan respons tidak boleh menggantung permintaan; utas dibiarkan selesai
+    # sendiri setelah batas waktu socket klien Ollama.
+    outcome: list[str | BaseException] = []
+
+    def run() -> None:
+        try:
+            outcome.append(provider.generate(prompt, data, schema))
+        except BaseException as error:
+            outcome.append(error)
+
+    worker = Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(max(0.0, seconds))
+    if not outcome:
+        raise AnalysisTimeout
+    if isinstance(outcome[0], BaseException):
+        raise outcome[0]
+    return outcome[0]
+
+
+def analyze(
+    request: AnalyzeRequest,
+    provider: Provider,
+    model_name: str,
+    *,
+    budget_seconds: float = 780,
+) -> AnalyzeResult:
     # Idempoten: transkrip yang sudah dinormalisasi oleh /transcribe tidak berubah.
     request = AnalyzeRequest(
         segments=[
@@ -297,11 +331,12 @@ def analyze(request: AnalyzeRequest, provider: Provider, model_name: str) -> Ana
             )
             feedback = ""
             for attempt in range(1, 4):
-                if monotonic() - started >= 780:
+                remaining = budget_seconds - (monotonic() - started)
+                if remaining <= 0:
                     return manual(model, attempts)
                 attempts = max(attempts, attempt)
                 try:
-                    response = provider.generate(PROMPT + feedback, data, schema)
+                    response = generate_within(provider, PROMPT + feedback, data, schema, remaining)
                     batch = Extraction.model_validate_json(response)
                 except ValidationError:
                     feedback = "\nRespons sebelumnya gagal validasi. Kembalikan objek sesuai skema."
@@ -315,7 +350,7 @@ def analyze(request: AnalyzeRequest, provider: Provider, model_name: str) -> Ana
                     break
             else:
                 return manual(model, attempts)
-    except LLMError:
+    except (LLMError, AnalysisTimeout):
         return manual(model, attempts)
     finally:
         try:

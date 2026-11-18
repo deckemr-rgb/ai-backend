@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     analysis_provider: Literal["manual", "ollama"] = "manual"
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:7b-instruct-q4_K_M"
+    analysis_budget_seconds: float = Field(default=780, ge=5, le=1000)
     ollama_executable: str = "ollama"
     terminology_database: Path | None = None
     terminology_embedding_model: str = "bge-m3:latest"

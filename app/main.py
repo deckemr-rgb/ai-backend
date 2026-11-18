@@ -195,7 +195,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if llm is not None and stt is not None:
             async with transcribe_slot:
                 await asyncio.to_thread(stt.unload)
-                result = await asyncio.to_thread(analyze_local, request, llm, settings.ollama_model)
+                result = await asyncio.to_thread(
+                    partial(analyze_local, budget_seconds=settings.analysis_budget_seconds),
+                    request,
+                    llm,
+                    settings.ollama_model,
+                )
                 if terminology is not None and not result.manual:
                     ranker = fixture_ranker if fixture_terms else partial(select_with_ollama, llm)
                     try:
