@@ -173,9 +173,32 @@ def main() -> None:
                         **outcome,
                     }
                 )
+                # Simpan bahan diagnosis per percobaan (data fiktif) di luar repo.
+                with (args.variants / f"{args.name}-runs.jsonl").open("a", encoding="utf-8") as log:
+                    log.write(
+                        json.dumps(
+                            {
+                                "config": key,
+                                "attempt": attempt,
+                                "outcome": outcome,
+                                "segments": [part.model_dump() for part in segments],
+                                "result": result.model_dump(),
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
                 status = "LULUS" if outcome["passed"] else "GAGAL"
+                problems = [name for name, ok in outcome["anchors"].items() if not ok]
+                if not outcome["probe_detected"]:
+                    problems.append("probe")
+                if outcome["unsupported_soap"]:
+                    problems.append(f"soap_tanpa_bukti={outcome['unsupported_soap']}")
+                if outcome["suspicion_as_diagnosis"]:
+                    problems.append(f"dugaan_jadi_pasti={outcome['suspicion_as_diagnosis']}")
                 print(
-                    f"{key} #{attempt}: {status} {round((stt_ms + analyze_ms) / 1000)} s",
+                    f"{key} #{attempt}: {status} {round((stt_ms + analyze_ms) / 1000)} s "
+                    f"{' '.join(problems)}",
                     flush=True,
                 )
     summary: dict[str, Any] = {}
