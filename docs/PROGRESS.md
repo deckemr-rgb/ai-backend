@@ -244,3 +244,17 @@ Laporan: [baseline v1](../eval/reports/2026-11-19-baseline-v1-teks.md) · [v2 va
 | B dua kanal | Lulus 1/1 | 22 dtk | 17 dtk |
 
 Hasil deterministik: empat percobaan A campuran menghasilkan 29 butir yang sama.
+
+### Iterasi uji stabilitas A/B (19 November, siang)
+
+| Run | Konfigurasi STT | Kode | Lulus 5/5 | Catatan |
+| --- | --- | --- | --- | --- |
+| v1 | large-v3 | `2626837` | 6/12 | 0 SOAP tanpa bukti, 0 dugaan jadi pasti, probe Terlewat 60/60. [Laporan](../eval/reports/2026-11-19-stabilitas-ab-v1.md) |
+| v2 | + pemecahan kalimat `word_timestamps` + hotword demam | `98b8f06` | dihentikan | A tempo 0,9 kehilangan kalimat diagnosis dan muncul kalimat kembar. `word_timestamps` mengubah decoding; ditolak. |
+| v3 | + pemecahan proporsional + demam | `84a971f` | 9/12 | Waktu naik (B 44 → 62 dtk). Hotword demam kemudian merugikan STT validation; dicabut. [Laporan](../eval/reports/2026-11-19-stabilitas-ab-v3.md) |
+| v4 | + pemecahan proporsional, tanpa demam | `185925e` | dihentikan | A dua kanal dasar gagal: interpolasi menaruh jawaban alergi 60 dtk setelah pertanyaannya. Pemecahan ditolak. |
+| v5 | large-v3 seperti v1 | `c106539` | lihat laporan v5 | Konfigurasi demo final. Waktu run ini bising karena laptop dipakai proses lain (lihat di bawah). |
+
+Pelajaran yang dicatat: pada suara eSpeak, salah dengar satu angka ("158" → "458") berpindah antarvarian setiap kali prompt Whisper berubah. Perbaikan seperti itu tidak dikejar per varian; validator menandai nilai di luar batas, dan uji suara manusia diperlukan sebelum mengklaim akurasi angka.
+
+Gerbang anti-hafalan menolak tiga perubahan yang menolong skenario demo tetapi menurunkan validation: prompt v2 (recall 0,792 → 0,542), kutipan tanya + jawaban utuh (0,813 → 0,771), jendela 20 segmen (0,813 → 0,771), dan hotword "demam" (STT angka 1,00 → 0,94).
