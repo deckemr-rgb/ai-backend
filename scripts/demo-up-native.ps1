@@ -118,7 +118,6 @@ $env:ANALYSIS_PROVIDER = 'ollama'
 $env:STT_MODEL = $sttModel
 $env:EXTRACT_PROMPT = 'v1'
 $env:ANALYSIS_BUDGET_SECONDS = '300'
-$env:STT_SPLIT_SENTENCES = 'true'  # ADR 013
 $env:STT_MODEL_PATH = $stt
 $env:API_HOST_PORT = "$AiPort"
 $env:TERMINOLOGY_DATABASE = $terms
