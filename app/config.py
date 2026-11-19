@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     stt_device: Literal["cuda", "cpu"] = "cuda"
     stt_compute_type: Literal["int8_float16", "int8"] = "int8_float16"
     stt_condition_previous: bool = True
+    stt_split_sentences: bool = False
     stt_ffmpeg: str = "ffmpeg"
     stt_scratch: Path | None = None
     analysis_provider: Literal["manual", "ollama"] = "manual"

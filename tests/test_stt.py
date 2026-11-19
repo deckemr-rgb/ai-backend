@@ -166,3 +166,62 @@ def test_benchmark_metrics() -> None:
     assert words("Teks fiktif, SATU.") == ["teks", "fiktif", "satu"]
     assert edit_distance(["satu", "dua"], ["dua", "tiga"]) == 2
     assert edit_distance("kaki", "kaji") == 1
+
+
+@dataclass
+class ModelWord:
+    start: float
+    end: float
+    word: str
+
+
+@dataclass
+class WordSegment:
+    start: float
+    end: float
+    text: str
+    words: list[ModelWord]
+
+
+class WordWhisper(FixtureWhisper):
+    def __init__(self) -> None:
+        super().__init__()
+        self.word_timestamps: list[bool] = []
+
+    def transcribe(  # type: ignore[override]
+        self, audio: str | BinaryIO, **options: object
+    ) -> tuple[list[WordSegment], None]:
+        self.word_timestamps.append(bool(options.get("word_timestamps")))
+        spoken = [
+            ModelWord(0.0, 1.0, " Ada"),
+            ModelWord(1.0, 2.0, " alergi?"),
+            ModelWord(9.0, 10.0, " Dulu"),
+            ModelWord(10.0, 11.5, " gatal."),
+            ModelWord(15.0, 16.0, " Baik"),
+        ]
+        return [
+            WordSegment(0.0, 16.0, " Ada alergi? Dulu gatal. Baik", spoken),
+            WordSegment(17.0, 18.0, " Singkat.", [ModelWord(17.0, 18.0, " Singkat.")]),
+        ], None
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_long_segments_split_at_sentence_ends(tmp_path: Path, split: bool) -> None:
+    (tmp_path / "model.bin").write_bytes(b"fixture model fiktif")
+    audio = make_wave(tmp_path / "fixture.wav", 20.0)
+    fixture = WordWhisper()
+    settings = local_settings(tmp_path).model_copy(update={"stt_split_sentences": split})
+    engine = STTEngine(settings, lambda _path, _settings: fixture)
+    final = engine.transcribe(audio, "")
+    rows = [(s.start_ms, s.end_ms, s.text) for s in final.segments]
+    if split:
+        assert rows == [
+            (0, 2000, "Ada alergi?"),
+            (9000, 11500, "Dulu gatal."),
+            (15000, 16000, "Baik"),
+            (17000, 18000, "Singkat."),
+        ]
+    else:
+        assert rows == [(0, 16000, "Ada alergi? Dulu gatal. Baik"), (17000, 18000, "Singkat.")]
+    engine.transcribe(audio, "p")
+    assert fixture.word_timestamps == [split, False]

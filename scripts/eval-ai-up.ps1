@@ -8,6 +8,7 @@ param(
     [ValidateSet('v1', 'v2')][string]$ExtractPrompt = 'v1',
     [ValidateRange(1, 4)][int]$Parallel = 1,
     [ValidateSet('true', 'false')][string]$ConditionPrevious = 'true',
+    [ValidateSet('true', 'false')][string]$SplitSentences = 'false',
     [switch]$RestartOllama,
     [switch]$Restart
 )
@@ -30,6 +31,7 @@ $env:STT_MODEL = $SttModel
 $env:EXTRACT_PROMPT = $ExtractPrompt
 $env:ANALYSIS_PARALLEL = "$Parallel"
 $env:STT_CONDITION_PREVIOUS = $ConditionPrevious
+$env:STT_SPLIT_SENTENCES = $SplitSentences
 $env:OLLAMA_NUM_PARALLEL = '3'
 $env:STT_MODEL_PATH = Join-Path $runtime "models-ranged/$SttModel"
 $env:STT_SCRATCH = Join-Path $runtime 'stt-tmp'
@@ -47,7 +49,7 @@ if ($env:Path -notlike "*cuda12*") { $env:Path = ($cuda -join ';') + ';' + $env:
 # (commit atau berkas belum di-commit) memicu restart agar evaluasi memakai kode terbaru.
 $head = (& git -C $repo rev-parse --short HEAD).Trim()
 $dirty = [bool](& git -C $repo status --porcelain --untracked-files=no -- app)
-$wanted = "$SttModel|$ExtractPrompt|p$Parallel|cond=$ConditionPrevious|$head|dirty=$dirty"
+$wanted = "$SttModel|$ExtractPrompt|p$Parallel|cond=$ConditionPrevious|split=$SplitSentences|$head|dirty=$dirty"
 $configFile = Join-Path $work "ai-$Port.config"
 
 function Test-EvalAi([switch]$Reachable) {

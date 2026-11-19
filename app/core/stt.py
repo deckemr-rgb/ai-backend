@@ -7,7 +7,7 @@ from importlib import import_module
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
-from typing import BinaryIO, Protocol, cast
+from typing import Any, BinaryIO, Protocol, cast
 
 from app.api.schemas import Mode, ModelState, ModelStatus, Segment, TranscribeResult
 from app.config import Settings
@@ -18,6 +18,28 @@ SAMPLE_RATE = 16000
 MAX_SECONDS = 3600
 BEAM_SIZES: dict[Mode, int] = {"": 5, "1": 1, "p": 1, "r": 3}
 MEDICAL_TERMS = ", ".join(lexicon.WHISPER_TERMS)[:600]
+
+
+SPLIT_SECONDS = 8.0
+
+
+def sentences(segment: "WhisperSegment") -> list[tuple[float, float, str]]:
+    # Segmen panjang dipecah di akhir kalimat memakai stempel waktu kata. Pada audio dua
+    # kanal, segmen yang menelan beberapa giliran merusak urutan tanya-jawab setelah
+    # segmen kedua kanal diurutkan menurut waktu mulai.
+    words = getattr(segment, "words", None)
+    if not words or segment.end - segment.start < SPLIT_SECONDS:
+        return [(segment.start, segment.end, segment.text)]
+    pieces: list[tuple[float, float, str]] = []
+    current: list[Any] = []
+    for word in words:
+        current.append(word)
+        if word.word.strip().endswith((".", "?", "!")):
+            pieces.append((current[0].start, word.end, "".join(w.word for w in current)))
+            current = []
+    if current:
+        pieces.append((current[0].start, current[-1].end, "".join(w.word for w in current)))
+    return pieces
 
 
 class STTError(Exception):
@@ -199,29 +221,37 @@ class STTEngine:
 
     def _recognize(self, audio: str | BinaryIO, mode: Mode, duration: int) -> TranscribeResult:
         model = self._load()
+        split = mode == "" and self.settings.stt_split_sentences
+        options: dict[str, Any] = {
+            "language": "id",
+            "beam_size": BEAM_SIZES[mode],
+            "vad_filter": True,
+            "initial_prompt": MEDICAL_TERMS,
+            "hotwords": MEDICAL_TERMS,
+            "condition_on_previous_text": mode == "" and self.settings.stt_condition_previous,
+        }
+        if split:
+            options["word_timestamps"] = True
         try:
-            recognized, _ = model.transcribe(
-                audio,
-                language="id",
-                beam_size=BEAM_SIZES[mode],
-                vad_filter=True,
-                initial_prompt=MEDICAL_TERMS,
-                hotwords=MEDICAL_TERMS,
-                condition_on_previous_text=mode == "" and self.settings.stt_condition_previous,
-            )
+            recognized, _ = model.transcribe(audio, **options)
             segments: list[Segment] = []
             last_start = last_end = 0
             for segment in recognized:
-                text = segment.text.strip()
-                if mode == "":
-                    # Hanya transkrip final; pratinjau langsung tetap mentah agar awalan stabil.
-                    text = normalize_spoken(text)
-                if not text:
-                    continue
-                start = max(last_start, min(duration, round(segment.start * 1000)))
-                end = max(last_end, start, min(duration, round(segment.end * 1000)))
-                segments.append(Segment(idx=len(segments), start_ms=start, end_ms=end, text=text))
-                last_start, last_end = start, end
+                for piece_start, piece_end, piece in (
+                    sentences(segment) if split else [(segment.start, segment.end, segment.text)]
+                ):
+                    text = piece.strip()
+                    if mode == "":
+                        # Hanya transkrip final; pratinjau tetap mentah agar awalan stabil.
+                        text = normalize_spoken(text)
+                    if not text:
+                        continue
+                    start = max(last_start, min(duration, round(piece_start * 1000)))
+                    end = max(last_end, start, min(duration, round(piece_end * 1000)))
+                    segments.append(
+                        Segment(idx=len(segments), start_ms=start, end_ms=end, text=text)
+                    )
+                    last_start, last_end = start, end
         except Exception:
             self.model = None
             self.state = "error"
