@@ -199,7 +199,7 @@ def test_overlapping_windows_no_duplicates() -> None:
     ]
     llm = WindowVariant()
     result = analyze(AnalyzeRequest(segments=source), llm, "uji")
-    assert llm.calls >= 2  # dua jendela dengan satu segmen tumpang tindih
+    assert llm.calls >= 3
     per_segment: dict[int, int] = {}
     for item in result.items:
         for idx in item.segment_idxs:

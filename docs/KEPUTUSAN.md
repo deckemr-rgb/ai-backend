@@ -129,6 +129,8 @@
 | A SNR 20 dua kanal: alergi hilang | VAD tidak memotong jeda pada kanal berderau; satu segmen menelan semua pertanyaan dokter sehingga urutan tanya-jawab rusak | `STT_SPLIT_SENTENCES=true`: segmen > 8 dtk dipecah di akhir kalimat dengan waktu interpolasi karakter (`84a971f`). |
 | Pemecahan memakai `word_timestamps` | Mengubah decoding faster-whisper: pada A tempo 0,9 kalimat diagnosis hilang dan kalimat lain berulang (stabilitas v2 0/5) | **Ditolak.** Perbaikan "458" pada A campuran di v2 ternyata efek perubahan decoding, bukan perbaikan. |
 | Segmen kembar berturut-turut | Pengulangan Whisper | Segmen final yang sama persis berturut-turut dibuang. |
-| B tempo / SNR 10: "Demam" didengar "Memang" | STT pada suara eSpeak terdistorsi | Hotword Whisper "demam" ditambah (`8bfaba4`). Sisanya dicatat sebagai batas suara sintetis. |
+| B tempo / SNR 10: "Demam" didengar "Memang" | STT pada suara eSpeak terdistorsi | Hotword "demam" sempat ditambah (`8bfaba4`), lalu **dicabut** (`86e2c66`): pada STT validation, tanpa "demam" WER 0,100 vs 0,115, angka 1,00 vs 0,94, negasi 1,00 vs 0,97. Dicatat sebagai batas suara sintetis. |
+| Batas 10 segmen per jendela | Pemecahan kalimat membuat B 12 segmen sehingga dua panggilan LLM (analisis 22 → 30 dtk) | Batas 20 dicoba (`96912c5`): presisi validation 0,260 → 0,333 tetapi recall 0,813 → 0,771. **Ditolak**; batas tetap 10 dan B ±8 dtk lebih lambat. |
+| Kesalahan satu angka berpindah varian | Setiap perubahan prompt Whisper menggeser varian TTS mana yang salah dengar "158" (v1: A campuran; v3: A tempo 0,9) | Tidak dikejar per varian. Validator menandai nilai di luar batas; uji suara manusia wajib sebelum mengklaim akurasi angka. |
 
 **Konsekuensi.** Validation teks setelah perubahan validator: recall ternormalisasi 0,813, presisi 0,260 (sama dengan sebelum enklitik). Hasil stabilitas v3 dan STT ditambahkan di bawah.

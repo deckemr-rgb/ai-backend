@@ -63,8 +63,8 @@ SECTION: dict[ClinicalField, Section] = {
     "rencana": "P",
 }
 SECTIONS: tuple[Section, ...] = ("S", "O", "A", "P")
-# Batas karakter (3600) yang menjaga ukuran konteks; batas segmen hanya pengaman.
-MAX_WINDOW_SEGMENTS = 20
+# Jendela 20 segmen menurunkan recall validation 0,813 -> 0,771 (ADR 013); tetap 10.
+MAX_WINDOW_SEGMENTS = 10
 
 
 class Provider(Protocol):
