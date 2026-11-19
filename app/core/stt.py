@@ -1,3 +1,4 @@
+import re
 import subprocess
 import tempfile
 import wave
@@ -24,21 +25,21 @@ SPLIT_SECONDS = 8.0
 
 
 def sentences(segment: "WhisperSegment") -> list[tuple[float, float, str]]:
-    # Segmen panjang dipecah di akhir kalimat memakai stempel waktu kata. Pada audio dua
-    # kanal, segmen yang menelan beberapa giliran merusak urutan tanya-jawab setelah
-    # segmen kedua kanal diurutkan menurut waktu mulai.
-    words = getattr(segment, "words", None)
-    if not words or segment.end - segment.start < SPLIT_SECONDS:
+    # Segmen panjang dipecah di akhir kalimat. Pada audio dua kanal, segmen yang menelan
+    # beberapa giliran merusak urutan tanya-jawab setelah kedua kanal diurutkan menurut
+    # waktu mulai. Waktu tiap kalimat diperkirakan menurut posisi karakter; stempel waktu
+    # kata tidak dipakai karena mengubah decoding Whisper (kalimat hilang atau berulang).
+    text = segment.text.strip()
+    parts = [part for part in re.split(r"(?<=[.!?])\s+", text) if part]
+    if segment.end - segment.start < SPLIT_SECONDS or len(parts) < 2:
         return [(segment.start, segment.end, segment.text)]
+    span = segment.end - segment.start
     pieces: list[tuple[float, float, str]] = []
-    current: list[Any] = []
-    for word in words:
-        current.append(word)
-        if word.word.strip().endswith((".", "?", "!")):
-            pieces.append((current[0].start, word.end, "".join(w.word for w in current)))
-            current = []
-    if current:
-        pieces.append((current[0].start, current[-1].end, "".join(w.word for w in current)))
+    offset = 0
+    for part in parts:
+        begin = segment.start + span * offset / len(text)
+        offset += len(part) + 1
+        pieces.append((begin, segment.start + span * min(1.0, offset / len(text)), part))
     return pieces
 
 
@@ -230,8 +231,6 @@ class STTEngine:
             "hotwords": MEDICAL_TERMS,
             "condition_on_previous_text": mode == "" and self.settings.stt_condition_previous,
         }
-        if split:
-            options["word_timestamps"] = True
         try:
             recognized, _ = model.transcribe(audio, **options)
             segments: list[Segment] = []
@@ -244,7 +243,10 @@ class STTEngine:
                     if mode == "":
                         # Hanya transkrip final; pratinjau tetap mentah agar awalan stabil.
                         text = normalize_spoken(text)
-                    if not text:
+                    if not text or (
+                        segments and mode == "" and segments[-1].text.casefold() == text.casefold()
+                    ):
+                        # Whisper kadang mengulang kalimat yang sama berturut-turut.
                         continue
                     start = max(last_start, min(duration, round(piece_start * 1000)))
                     end = max(last_end, start, min(duration, round(piece_end * 1000)))

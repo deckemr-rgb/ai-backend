@@ -215,13 +215,32 @@ def test_long_segments_split_at_sentence_ends(tmp_path: Path, split: bool) -> No
     final = engine.transcribe(audio, "")
     rows = [(s.start_ms, s.end_ms, s.text) for s in final.segments]
     if split:
-        assert rows == [
-            (0, 2000, "Ada alergi?"),
-            (9000, 11500, "Dulu gatal."),
-            (15000, 16000, "Baik"),
-            (17000, 18000, "Singkat."),
-        ]
+        # "Ada alergi? Dulu gatal. Baik" (28 karakter) selama 16 detik.
+        assert [text for *_, text in rows] == ["Ada alergi?", "Dulu gatal.", "Baik", "Singkat."]
+        assert [start for start, *_ in rows] == [0, 6857, 13714, 17000]
     else:
         assert rows == [(0, 16000, "Ada alergi? Dulu gatal. Baik"), (17000, 18000, "Singkat.")]
     engine.transcribe(audio, "p")
-    assert fixture.word_timestamps == [split, False]
+    # Stempel waktu kata tidak pernah diminta karena mengubah decoding.
+    assert fixture.word_timestamps == [False, False]
+
+
+class RepeatWhisper(WordWhisper):
+    def transcribe(  # type: ignore[override]
+        self, audio: str | BinaryIO, **options: object
+    ) -> tuple[list[WordSegment], None]:
+        return [
+            WordSegment(0.0, 2.0, " Tensinya 158 per 96.", []),
+            WordSegment(2.0, 3.0, " Tensinya 158 per 96.", []),
+            WordSegment(3.0, 4.0, " Nadi 84.", []),
+        ], None
+
+
+def test_consecutive_repeated_segments_are_dropped(tmp_path: Path) -> None:
+    (tmp_path / "model.bin").write_bytes(b"fixture model fiktif")
+    audio = make_wave(tmp_path / "fixture.wav", 5.0)
+    engine = STTEngine(local_settings(tmp_path), lambda _path, _settings: RepeatWhisper())
+    assert [s.text for s in engine.transcribe(audio, "").segments] == [
+        "Tensinya 158/96.",
+        "Nadi 84.",
+    ]
