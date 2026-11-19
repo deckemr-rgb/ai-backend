@@ -29,3 +29,15 @@ def test_validator_uses_lexicon() -> None:
 def test_whisper_prompt_is_bounded() -> None:
     assert "amlodipin" in MEDICAL_TERMS and "parasetamol" in MEDICAL_TERMS
     assert len(MEDICAL_TERMS) <= 600
+
+
+def test_lexicon_tolerates_bom(tmp_path: Path) -> None:
+    import pytest
+
+    patch = pytest.MonkeyPatch()
+    (tmp_path / "contoh.json").write_text('{"a": 1}', encoding="utf-8-sig")
+    patch.setattr(lexicon, "FOLDER", tmp_path)
+    try:
+        assert lexicon.load("contoh") == {"a": 1}
+    finally:
+        patch.undo()

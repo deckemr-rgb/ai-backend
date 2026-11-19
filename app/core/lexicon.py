@@ -12,7 +12,7 @@ FOLDER = Path(__file__).resolve().parents[1] / "lexicon"
 
 
 def load(name: str) -> dict[str, Any]:
-    payload = json.loads((FOLDER / f"{name}.json").read_text(encoding="utf-8"))
+    payload = json.loads((FOLDER / f"{name}.json").read_text(encoding="utf-8-sig"))
     if not isinstance(payload, dict):
         raise ValueError(f"Kamus {name} harus berupa objek")
     return {key.casefold(): value for key, value in payload.items() if not key.startswith("_")}
@@ -31,7 +31,7 @@ ABBREVIATIONS: dict[str, str] = {key: str(value) for key, value in load("singkat
 CLINICAL_TERMS: tuple[str, ...] = tuple(load("istilah_klinis"))
 MIXED_TERMS: dict[str, str] = {key: str(value) for key, value in load("istilah_campuran").items()}
 WHISPER_TERMS: tuple[str, ...] = tuple(
-    json.loads((FOLDER / "whisper_hotwords.json").read_text(encoding="utf-8"))["istilah"]
+    json.loads((FOLDER / "whisper_hotwords.json").read_text(encoding="utf-8-sig"))["istilah"]
 )
 ALL_DRUG_NAMES: tuple[str, ...] = tuple(
     sorted({*GENERIC_DRUGS, *DRUG_VARIANTS, *BRAND_TO_GENERIC}, key=len, reverse=True)
