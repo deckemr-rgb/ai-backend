@@ -364,3 +364,22 @@ def test_parallel_windows_match_sequential_and_are_faster() -> None:
         item.model_dump() for item in sequential.items
     ]
     assert ended - middle < (middle - started) * 0.7
+
+
+def test_allergy_whole_answer_written_on_short_quote() -> None:
+    question = segment(0, "Ada alergi obat, Pak?")
+    answer = segment(1, "Ada, dok. Dulu gatal-gatal setelah minum amoksisilin.", "tidak_diketahui")
+    llm = QuotePicker(
+        [
+            {
+                "quote": "Ada alergi obat, Pak? Ada, dok.",
+                "field": "alergi",
+                "status": "dilaporkan_pasien",
+                "teks": "Ada, dok. Dulu gatal-gatal setelah minum amoksisilin.",
+            }
+        ]
+    )
+    result = analyze(AnalyzeRequest(segments=[question, answer]), llm, "uji")
+    [item] = result.items
+    assert "amoksisilin" in item.evidence
+    assert item.verdict == "diterima", item.reasons

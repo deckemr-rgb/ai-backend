@@ -338,8 +338,9 @@ def test_extraction_schema_uses_verbatim_quotes() -> None:
     quotes = evidence_quotes([question, answer])
     schema = extraction_schema(quotes)
     ids = schema["$defs"]["QuoteSelection"]["properties"]["quote_id"]["enum"]
-    assert ids == ["q0", "q1", "q2"]
+    assert ids == ["q0", "q1", "q2", "q3"]
     assert [(quote.text, [s.idx for s in quote.segments]) for quote in quotes.values()] == [
+        ("Ada sesak? Tidak ada, Dok. Saya masih batuk.", [0, 1]),
         ("Tidak ada, Dok.", [1]),
         ("Ada sesak? Tidak ada, Dok.", [0, 1]),
         ("Saya masih batuk.", [1]),

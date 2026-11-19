@@ -87,7 +87,7 @@ COMMON = set(
     "pasien dokter melaporkan dilaporkan menyebutkan mengatakan keluhan mengeluh merasa "
     "terdapat ditemukan tercatat hasil untuk yang pada di ke dari selama dalam mulai sejak "
     "dengan dan atau ada tidak tanpa menyangkal disangkal diagnosis dugaan diduga waktu "
-    "adalah pernah kondisi masih akan ini itu per dilakukan direncanakan".split()
+    "adalah pernah kondisi masih akan ini itu per dilakukan direncanakan dok".split()
 )
 ALIASES = (
     SYNONYMS

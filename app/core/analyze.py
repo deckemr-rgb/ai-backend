@@ -111,6 +111,14 @@ def evidence_quotes(window: list[AnalyzeSegment]) -> dict[str, Quote]:
     for segment in window:
         text = segment.text.strip()
         sentences = re.split(r"(?<=[.!?])\s+", text)
+        opener = previous if previous and previous.segments[-1] != segment else None
+        answer = [sentence for sentence in sentences if sentence]
+        if opener is not None and len(answer) > 1 and not answer[0].endswith("?"):
+            # Jawaban beberapa kalimat ("Ada, dok. Dulu gatal setelah amoksisilin.") juga
+            # tersedia utuh bersama pertanyaannya.
+            whole = f"{opener.text} {text}"
+            if len(whole) <= 1600:
+                quotes.append(Quote(whole, (*opener.segments, segment)))
         for sentence in sentences:
             if not sentence:
                 continue
