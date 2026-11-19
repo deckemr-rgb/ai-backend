@@ -24,6 +24,7 @@ from app.api.schemas import (
 )
 from app.core.llm import LLMError
 from app.core.numbers import normalize_spoken
+from app.core.speakers import label_unknown
 from app.core.validate import (
     DRUGS,
     UNCERTAIN,
@@ -332,11 +333,14 @@ def analyze(
 ) -> AnalyzeResult:
     prompt, version = PROMPTS[prompt_name], PROMPT_VERSIONS[prompt_name]
     # Idempoten: transkrip yang sudah dinormalisasi oleh /transcribe tidak berubah.
+    # Audio satu mikrofon tidak membawa label penutur; perkirakan dari isyarat bahasa (ADR 014).
     request = AnalyzeRequest(
-        segments=[
-            segment.model_copy(update={"text": normalize_spoken(segment.text)})
-            for segment in request.segments
-        ]
+        segments=label_unknown(
+            [
+                segment.model_copy(update={"text": normalize_spoken(segment.text)})
+                for segment in request.segments
+            ]
+        )
     )
     segments = {segment.idx: segment for segment in request.segments}
     attempts = 0

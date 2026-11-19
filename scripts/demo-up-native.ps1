@@ -4,7 +4,9 @@ param(
     [ValidateRange(1024, 65535)][int]$GoPort = 28099,
     [ValidateRange(1024, 65535)][int]$AiPort = 28009,
     [ValidateRange(1024, 65535)][int]$PostgresPort = 26508,
-    [switch]$SkipWarmup
+    [switch]$SkipWarmup,
+    # Hanya untuk percakapan fiktif yang disengaja dijadikan bahan evaluasi: audio dipindah ke audio/_kept.
+    [switch]$KeepAudio
 )
 . (Join-Path $PSScriptRoot 'demo-common.ps1')
 
@@ -97,7 +99,7 @@ $env:SENTRY_DSN = ''
 $env:JWT_SECRET = $identity.jwt
 $env:API_KEY_PEPPER = $identity.pepper
 $env:AI_SERVICE_KEY = $identity.ai
-$env:KEEP_AUDIO = 'false'
+$env:KEEP_AUDIO = if ($KeepAudio) { 'true' } else { 'false' }
 $env:HTTP_ADDR = "127.0.0.1:$GoPort"
 $env:AI_BACKEND_URL = "http://127.0.0.1:$AiPort"
 $env:CORS_ALLOWED_ORIGINS = "http://localhost:$WebPort"
@@ -105,6 +107,7 @@ $env:AUDIO_DIR = Join-Path $work 'audio'
 
 $env:OLLAMA_HOST = '127.0.0.1:11434'
 $env:OLLAMA_NO_CLOUD = 'true'
+$env:OLLAMA_NUM_PARALLEL = '1'  # 3 belum terbukti lebih cepat dan menambah KV cache di VRAM
 $env:OLLAMA_MODELS = Join-Path $runtime 'ollama-models'
 try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:11434/api/version' -TimeoutSec 3 | Out-Null } catch {
     Start-LocalService 'ollama' $ollama @('serve') $work

@@ -225,3 +225,40 @@ def test_enclitic_suffix_does_not_break_support() -> None:
             "cek darah lengkap dan trombosit",
         )[2]
     )
+
+
+def test_colloquial_negation_is_negated() -> None:
+    source = [
+        AnalyzeSegment(
+            idx=0, start_ms=0, end_ms=1, speaker="dokter", text="Ada nyeri dada atau sesak?"
+        ),
+        AnalyzeSegment(idx=1, start_ms=1, end_ms=2, speaker="pasien", text="Nggak ada dok."),
+    ]
+    item = validate(
+        ExtractedItem(
+            field="keluhan_lain",
+            status="dilaporkan_pasien",
+            teks="nyeri dada atau sesak",
+            evidence="Ada nyeri dada atau sesak? Nggak ada dok.",
+            segment_idxs=[0, 1],
+        ),
+        {segment.idx: segment for segment in source},
+    )
+    assert item.status == "dinegasi"
+
+
+def test_doctor_request_is_not_a_complaint() -> None:
+    text = "Kalau ada keluhan yang lain, boleh tolong coba sebutkan juga."
+    source = AnalyzeSegment(idx=0, start_ms=0, end_ms=1, speaker="dokter", text=text)
+    item = validate(
+        ExtractedItem(
+            field="keluhan_lain",
+            status="dilaporkan_pasien",
+            teks="keluhan yang lain",
+            evidence=text,
+            segment_idxs=[0],
+        ),
+        {0: source},
+    )
+    assert item.verdict == "ditolak"
+    assert "bukti_hanya_pertanyaan" in item.reasons

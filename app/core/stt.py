@@ -10,6 +10,8 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, BinaryIO, Protocol, cast
 
+from rapidfuzz import fuzz
+
 from app.api.schemas import Mode, ModelState, ModelStatus, Segment, TranscribeResult
 from app.config import Settings
 from app.core import lexicon
@@ -41,6 +43,15 @@ def sentences(segment: "WhisperSegment") -> list[tuple[float, float, str]]:
         offset += len(part) + 1
         pieces.append((begin, segment.start + span * min(1.0, offset / len(text)), part))
     return pieces
+
+
+def repeated(text: str, segments: list[Segment]) -> bool:
+    folded = text.casefold()
+    for previous in segments[-3:]:
+        earlier = previous.text.casefold()
+        if earlier == folded or (len(folded) >= 25 and fuzz.ratio(earlier, folded) >= 92):
+            return True
+    return False
 
 
 class STTError(Exception):
@@ -243,10 +254,8 @@ class STTEngine:
                     if mode == "":
                         # Hanya transkrip final; pratinjau tetap mentah agar awalan stabil.
                         text = normalize_spoken(text)
-                    if not text or (
-                        segments and mode == "" and segments[-1].text.casefold() == text.casefold()
-                    ):
-                        # Whisper kadang mengulang kalimat yang sama berturut-turut.
+                    if not text or (mode == "" and repeated(text, segments)):
+                        # Whisper kadang mengulang kalimat yang sama (persis atau hampir sama).
                         continue
                     start = max(last_start, min(duration, round(piece_start * 1000)))
                     end = max(last_end, start, min(duration, round(piece_end * 1000)))

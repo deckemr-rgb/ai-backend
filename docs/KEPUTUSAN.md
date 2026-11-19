@@ -134,3 +134,17 @@
 | Kesalahan satu angka berpindah varian | Setiap perubahan prompt Whisper menggeser varian TTS mana yang salah dengar "158" (v1: A campuran; v3: A tempo 0,9) | Tidak dikejar per varian. Validator menandai nilai di luar batas; uji suara manusia wajib sebelum mengklaim akurasi angka. |
 
 **Konsekuensi.** Validation teks setelah perubahan validator: recall ternormalisasi 0,813, presisi 0,260 (sama dengan sebelum enklitik). Hasil stabilitas v3 dan STT ditambahkan di bawah.
+
+## ADR 014 — Perkiraan penutur untuk audio satu mikrofon
+
+Konteks: uji pertama dengan suara manusia (3 sesi fiktif, satu mikrofon, 2026-11-20) menunjukkan semua segmen berlabel `tidak_diketahui`. Akibatnya tanda vital dan pemeriksaan yang diucapkan dokter tercatat "dilaporkan pasien", dan diagnosis dokter tampil sebagai dugaan. Simulasi TTS sebelumnya tidak menunjukkan masalah ini karena memakai dua kanal atau naskah formal.
+
+Keputusan:
+- `app/core/speakers.py` memberi label dokter/pasien dari isyarat bahasa (pertanyaan, sapaan "dok", kalimat pemeriksaan dan hasil ukur, jawaban pendek) dan pergantian giliran. Label hanya dipakai bila **semua** segmen tidak berlabel; audio dua kanal tidak disentuh.
+- Sangkalan lisan (`nggak`, `gak`, `enggak`, `ngga`, `ndak`) dikenali validator.
+- Butir keluhan/riwayat/alergi yang buktinya hanya pertanyaan atau permintaan dokter ditolak (`bukti_hanya_pertanyaan`).
+- Segmen Whisper yang hampir sama (rasio ≥ 92 dengan salah satu dari 3 segmen sebelumnya) dibuang.
+
+Bukti: akurasi penutur pada kalimat transkrip 30 kasus: train 0,909, validation 0,911; pada 3 sesi manusia 98/100 segmen. Evaluasi teks validation dengan kondisi sama: `main` 0,667 → 0,729 recall ternormalisasi, presisi 0,218 → 0,219, SOAP tanpa bukti 0. Angka test sempat tercetak sekali saat merancang aturan (0,748) dan tidak dipakai untuk menyetel.
+
+Catatan: angka validation versi demo yang tercatat sebelumnya (0,812, laporan v7) tidak terulang pada `main` hari ini (0,667) dengan kode dan Ollama yang sama. Penyebabnya belum diketahui dan perlu diselidiki sebelum angka internal dipakai lagi.

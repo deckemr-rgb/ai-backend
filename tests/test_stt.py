@@ -244,3 +244,18 @@ def test_consecutive_repeated_segments_are_dropped(tmp_path: Path) -> None:
         "Tensinya 158/96.",
         "Nadi 84.",
     ]
+
+
+def test_near_duplicate_segments_are_detected() -> None:
+    from app.api.schemas import Segment
+    from app.core.stt import repeated
+
+    first = "Ini di ujung kaki mungkin sudah agak berkurang, nanti kita lakukan pemeriksaan."
+    other = "Jadi untuk kaki, ini sudah agak berkurang, nanti kita lakukan pemeriksaan."
+    history = [
+        Segment(idx=0, start_ms=0, end_ms=1, text=first),
+        Segment(idx=1, start_ms=1, end_ms=2, text=other),
+    ]
+    assert repeated(first, history)
+    assert not repeated("Untuk amlodipin, saya naikkan jadi 10 mg.", history)
+    assert not repeated("Ya.", [Segment(idx=0, start_ms=0, end_ms=1, text="Ya, dok.")])

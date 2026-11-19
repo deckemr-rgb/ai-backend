@@ -9,6 +9,7 @@ param(
     [ValidateRange(1, 4)][int]$Parallel = 1,
     [ValidateSet('true', 'false')][string]$ConditionPrevious = 'true',
     [ValidateSet('true', 'false')][string]$SplitSentences = 'false',
+    [ValidateRange(1, 4)][int]$OllamaParallel = 1,
     [switch]$RestartOllama,
     [switch]$Restart
 )
@@ -32,7 +33,7 @@ $env:EXTRACT_PROMPT = $ExtractPrompt
 $env:ANALYSIS_PARALLEL = "$Parallel"
 $env:STT_CONDITION_PREVIOUS = $ConditionPrevious
 $env:STT_SPLIT_SENTENCES = $SplitSentences
-$env:OLLAMA_NUM_PARALLEL = '3'
+$env:OLLAMA_NUM_PARALLEL = "$OllamaParallel"
 $env:STT_MODEL_PATH = Join-Path $runtime "models-ranged/$SttModel"
 $env:STT_SCRATCH = Join-Path $runtime 'stt-tmp'
 $env:API_HOST_PORT = "$Port"

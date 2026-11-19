@@ -17,11 +17,13 @@ from app.api.schemas import (
 )
 from app.core import lexicon
 from app.core.numbers import normalize_spoken
+from app.core.speakers import QUESTION
 
 TOKEN = re.compile(r"[^\W_]+")
 NUMBER = re.compile(r"\d+(?:[.,/]\d+)*")
 NEGATION = re.compile(
-    r"\b(?:tidak\b(?!\s+(?:terkontrol|terkendali|teratur|mencapai|nyaman|enak))|tanpa|"
+    r"\b(?:(?:tidak|nggak|ngga|enggak|gak|ndak)\b"
+    r"(?!\s+(?:terkontrol|terkendali|teratur|mencapai|nyaman|enak))|tanpa|"
     r"belum (?:ada|minum|pernah)|menyangkal|disangkal|bukan)\b",
     re.I,
 )
@@ -87,7 +89,8 @@ COMMON = set(
     "pasien dokter melaporkan dilaporkan menyebutkan mengatakan keluhan mengeluh merasa "
     "terdapat ditemukan tercatat hasil untuk yang pada di ke dari selama dalam mulai sejak "
     "dengan dan atau ada tidak tanpa menyangkal disangkal diagnosis dugaan diduga waktu "
-    "adalah pernah kondisi masih akan ini itu per dilakukan direncanakan dok".split()
+    "adalah pernah kondisi masih akan ini itu per dilakukan direncanakan dok "
+    "nggak ngga enggak gak ndak sih kok deh nih tuh".split()
 )
 ALIASES = (
     SYNONYMS
@@ -309,9 +312,23 @@ def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> I
         verdict = "ditolak"
         reasons.append("bukti_tidak_ditemukan")
     else:
+        speaker = cited[-1].speaker
         if evidence.endswith("?"):
             reasons.append("bukti_hanya_pertanyaan")
-        speaker = cited[-1].speaker
+        elif (
+            speaker == "dokter"
+            and candidate.field in {"keluhan_utama", "keluhan_lain", "riwayat", "alergi"}
+            and QUESTION.search(evidence)
+        ):
+            # Permintaan dokter ("boleh tolong sebutkan keluhan lain") bukan keluhan pasien.
+            reasons.append("bukti_hanya_pertanyaan")
+        if "bukti_hanya_pertanyaan" in reasons and candidate.field in {
+            "keluhan_utama",
+            "keluhan_lain",
+            "riwayat",
+            "alergi",
+        }:
+            verdict = "ditolak"
         field = reclassify(candidate.field, candidate.teks, speaker)
         if field != candidate.field:
             candidate = candidate.model_copy(update={"field": field})
@@ -392,7 +409,7 @@ def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> I
                 reasons.append("obat_belum_dikenal")
             if set(normalize(dosage).split()) - set(normalize(normalize_dose(evidence)).split()):
                 reasons.append("dosis_tidak_didukung")
-        if reasons:
+        if reasons and verdict != "ditolak":
             verdict = "ditandai"
     return Item(
         field=candidate.field,

@@ -258,3 +258,7 @@ Hasil deterministik: empat percobaan A campuran menghasilkan 29 butir yang sama.
 Pelajaran yang dicatat: pada suara eSpeak, salah dengar satu angka ("158" → "458") berpindah antarvarian setiap kali prompt Whisper berubah. Perbaikan seperti itu tidak dikejar per varian; validator menandai nilai di luar batas, dan uji suara manusia diperlukan sebelum mengklaim akurasi angka.
 
 Gerbang anti-hafalan menolak tiga perubahan yang menolong skenario demo tetapi menurunkan validation: prompt v2 (recall 0,792 → 0,542), kutipan tanya + jawaban utuh (0,813 → 0,771), jendela 20 segmen (0,813 → 0,771), dan hotword "demam" (STT angka 1,00 → 0,94).
+
+## P3a — uji suara manusia pertama (2026-11-20)
+
+Tiga sesi fiktif dengan suara pemilik proyek (skenario B Kirana, skenario A, FIKTIF-SR-01), satu mikrofon, disimpan di `D:\MedVoice-Tools\human-captures` (tidak di git). Temuan dibanding simulasi TTS: penutur tidak diketahui sehingga status keliru, bahasa santai ("gak", "dibanyakin"), kalimat Whisper terulang, nama pasien salah dengar ("Kirana" → "kiram tanya"), "pilek" → "pilak". Perbaikan dan buktinya di ADR 014. Belum dikerjakan: petunjuk nama pasien ke Whisper (mengubah kontrak Go↔AI), istilah lisan untuk hotword (perlu uji STT), dan kecepatan (sesi A ±3 menit audio: ±111 dtk dari Selesai sampai hasil). Satu sesi Kirana sempat 195 dtk karena jeda 70 dtk saat model bahasa mulai; putaran ulang ±60 dtk dan jeda itu tidak terulang.
