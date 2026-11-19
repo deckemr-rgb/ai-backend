@@ -227,10 +227,22 @@ def unusual_vital(text: str) -> bool:
     return False
 
 
+def stem(word: str) -> str:
+    # Enklitik -nya/-ku tidak mengubah konsep klinis ("trombositnya" = "trombosit").
+    # Dipakai simetris pada bukti dan pernyataan.
+    if word in ALIASES:
+        return ALIASES[word]
+    if word.endswith("nya") and len(word) > 6:
+        word = word[:-3]
+    elif word.endswith("ku") and len(word) > 5:
+        word = word[:-2]
+    return ALIASES.get(word, word)
+
+
 def facts(text: str) -> set[str]:
     text = re.sub(r"\btekanan darah\b", "tensi", text.casefold().replace("%", " persen"))
     return {
-        ALIASES.get(word, word)
+        stem(word)
         for word in normalize(text).split()
         if word not in COMMON and not word.isdecimal()
     }

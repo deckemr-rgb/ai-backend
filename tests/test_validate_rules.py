@@ -195,3 +195,33 @@ def test_physical_exam_with_measurements_is_reclassified() -> None:
         )[0]
         == "pemeriksaan_fisik"
     )
+
+
+def test_enclitic_suffix_does_not_break_support() -> None:
+    reasons = check(
+        "Kita cek darah lengkap dulu ya, Bu, untuk melihat trombositnya.",
+        "penunjang",
+        "direncanakan",
+        "cek darah lengkap untuk melihat trombosit",
+    )[2]
+    assert "teks_tidak_didukung" not in reasons
+    assert (
+        check(
+            "Perutku kadang terasa sakit dekat pusar.",
+            "keluhan_utama",
+            "dilaporkan_pasien",
+            "perut kadang terasa sakit dekat pusar",
+            "pasien",
+        )[2]
+        == []
+    )
+    # Kata lain tetap harus didukung.
+    assert (
+        "teks_tidak_didukung"
+        in check(
+            "Kita cek darah lengkap dulu ya, Bu.",
+            "penunjang",
+            "direncanakan",
+            "cek darah lengkap dan trombosit",
+        )[2]
+    )
