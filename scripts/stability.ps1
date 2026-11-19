@@ -6,10 +6,11 @@ param(
     [string[]]$Only = @(),
     [ValidateRange(1, 4)][int]$Parallel = 1,
     [switch]$RestartOllama,
+    [ValidateSet('true', 'false')][string]$ConditionPrevious = 'true',
     [string]$RuntimeRoot = 'D:\MedVoice-Tools'
 )
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'eval-ai-up.ps1') -RuntimeRoot $RuntimeRoot -SttModel $SttModel -Parallel $Parallel -RestartOllama:$RestartOllama
+. (Join-Path $PSScriptRoot 'eval-ai-up.ps1') -RuntimeRoot $RuntimeRoot -SttModel $SttModel -Parallel $Parallel -RestartOllama:$RestartOllama -ConditionPrevious $ConditionPrevious
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     $arguments = @('run', '--locked', '--extra', 'stt', 'python', '-m', 'eval.run_stability',

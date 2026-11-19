@@ -207,7 +207,7 @@ class STTEngine:
                 vad_filter=True,
                 initial_prompt=MEDICAL_TERMS,
                 hotwords=MEDICAL_TERMS,
-                condition_on_previous_text=mode == "",
+                condition_on_previous_text=mode == "" and self.settings.stt_condition_previous,
             )
             segments: list[Segment] = []
             last_start = last_end = 0
