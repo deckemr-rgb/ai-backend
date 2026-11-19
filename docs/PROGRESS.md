@@ -194,3 +194,53 @@ Observasi audio A 18 November (`.local/preflight`) dinilai ulang dengan metrik b
 | `test_bp_quote_points_to_answer`, `test_allergy_fact_in_second_answer_sentence` | Gagal sebelum perbaikan (bukti tetap kalimat sebelumnya), lulus setelah penjangkaran ulang. |
 | `test_negation_across_turns` | Lulus untuk kutipan gabungan dan untuk "Tidak." yang dijangkar ulang ke kutipan gabungan. |
 | `test_strict_metrics_unchanged` | Metrik ketat fixture CPU identik dengan snapshot sebelum perubahan. |
+
+## Pelatihan akurasi — P2 Pengerasan skenario demo (berjalan)
+
+Label semua angka: **draf, belum ditinjau klinisi; suara sintesis TTS**.
+
+### Perubahan dan bukti
+
+| Tugas | Commit | Bukti |
+| --- | --- | --- |
+| P2.1 Normalisasi angka lisan | `29628f5` | `tests/test_numbers.py`: 30 kasus persis dari prompt dan tambahan, properti idempoten Hypothesis, teks non-bilangan tidak berubah. Survei 30 transkrip: konversi `158/96 mmHg`, `36,8 °C`, `162 mg/dL`, `A1c 8,2%` sesuai. |
+| P1.1 Metrik ternormalisasi | `b195d0e` | `tests/test_eval_metrics.py`: metrik ketat identik dengan snapshot; angka lisan cocok; status salah ditolak; relaksasi penutur hanya pada audio campuran. |
+| Penjangkaran ulang kutipan | `f0dfe4c` | `tests/test_analyze_regressions.py` (tekanan darah, alergi kalimat kedua, negasi lintas giliran). |
+| P2.4 Batas waktu analisis | `367abd2` | `test_ollama_timeout_falls_back_to_manual`: provider menahan 5 dtk, `manual=true` < 1,5 dtk dengan batas 0,5 dtk. |
+| P2.3 Kamus v1, koreksi pembicara, dedup jendela | `62ec1cf` | `tests/test_lexicon.py`; `test_speaker_correction_last_value_wins`, `test_correction_with_bukan_keeps_first_value`, `test_overlapping_windows_no_duplicates` gagal sebelum perbaikan dan lulus sesudahnya. |
+| Aturan status/bidang validator | `2e11cc7`, `a03b86d` | `tests/test_validate_rules.py` (18 kasus). |
+| P2.5 Prompt v2 | `0a0b590` | Ditolak oleh gerbang validation (ADR 011). |
+| Konfigurasi demo `large-v3` | `38a7772` | ADR 012, laporan `stt-large-v3*.json`. |
+| Warmup prime Qwen | `7932140` | `test_llm_prime_loads_and_releases_model`. |
+| Ekstraksi jendela paralel | `2626837` | `test_parallel_windows_match_sequential_and_are_faster`. Tanpa restart Ollama dengan `OLLAMA_NUM_PARALLEL`, A tetap 50–51 dtk vs 52–54 dtk (Ollama mengantre). |
+
+### Angka 24 kasus (mode teks, prompt v1)
+
+| Run | Recall norm | Presisi norm | Recall norm validation | SOAP tanpa bukti | Analisis p50/p95 |
+| --- | --- | --- | --- | --- | --- |
+| Baseline v1 (`bb1958c`) | 0,463 | 0,174 | 0,458 | 0 | 56,1 / 73,7 dtk |
+| Normalisasi + jangkar ulang + kamus + aturan status | 0,687 | 0,254 | 0,792 | 0 | 43,1 / 57,0 dtk |
+| + aturan bidang (validation saja) | - | - | **0,813** (presisi 0,260) | 0 | - |
+| Prompt v2 (ditolak) | 0,642 | 0,263 | 0,542 | 0 | 48,0 / 63,3 dtk |
+
+Laporan: [baseline v1](../eval/reports/2026-11-19-baseline-v1-teks.md) · [v2 validator](../eval/reports/2026-11-19-v2-validator-p1-teks.md) · [aturan bidang](../eval/reports/2026-11-19-v3-validator-p2-val-teks.md) · [prompt v2](../eval/reports/2026-11-19-v2-prompt2-teks.md)
+
+`soap_unsupported_auto` sempat terbaca 0,168 setelah normalisasi angka. Ke-91 kalimat yang terhitung memiliki bukti verbatim di transkrip yang dinormalisasi layanan; pemeriksa SOAP diperbaiki agar mencari pada kedua bentuk (`c08c59b`) dan kedua run kembali 0.
+
+### STT (6 kasus validation, audio campuran TTS)
+
+| Model | WER norm | Recall angka | Recall negasi | Faktor waktu |
+| --- | --- | --- | --- | --- |
+| large-v3-turbo | 0,321 | 0,62 | 0,90 | 0,069 |
+| large-v3 | 0,154 | 0,97 | 1,00 | 0,215 |
+
+### Uji cepat audio skenario demo (large-v3, kode `2626837`)
+
+| Konfigurasi | Hasil | STT | Analisis |
+| --- | --- | --- | --- |
+| A campuran (181 dtk) | Gagal 4/4: Whisper menulis "Tensinya 458 per 96"; validator menandai `tanda_vital_di_luar_batas` | 37–40 dtk | 50–59 dtk |
+| A dua kanal | Lulus 1/1 | 46 dtk | 62 dtk |
+| B campuran (72 dtk) | Lulus 1/1 | 21 dtk | 22 dtk |
+| B dua kanal | Lulus 1/1 | 22 dtk | 17 dtk |
+
+Hasil deterministik: empat percobaan A campuran menghasilkan 29 butir yang sama.
