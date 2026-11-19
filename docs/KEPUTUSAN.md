@@ -117,3 +117,18 @@
 **Pilihan.** `scripts/demo-up-native.ps1` dan `compose.demo.yaml` memakai `large-v3`, `EXTRACT_PROMPT=v1`, dan `ANALYSIS_BUDGET_SECONDS=300` agar analisis yang macet jatuh ke pengisian manual dalam 5 menit.
 
 **Konsekuensi.** Transkripsi ±0,22× durasi audio (±40 detik untuk 3 menit). Pratinjau langsung memakai model yang sama sehingga partial lebih lambat daripada turbo; pratinjau tidak memengaruhi isi catatan akhir. Angka berlaku untuk suara sintetis dan belum diuji pada suara manusia.
+
+## ADR 013 — Perbaikan dari uji stabilitas A/B
+
+**Konteks.** Stabilitas v1 (60 percobaan, large-v3, `2626837`): 6 dari 12 konfigurasi lulus 5/5. Semua kegagalan deterministik. [Laporan v1](../eval/reports/2026-11-19-stabilitas-ab-v1.md)
+
+| Kegagalan | Penyebab | Keputusan |
+| --- | --- | --- |
+| B SNR 20: "cek darah lengkap … trombosit" ditolak | Validator membedakan "trombosit" dan "trombositnya" | Enklitik -nya/-ku diabaikan simetris pada perbandingan fakta (`0c4584d`). |
+| A campuran: alergi ditulis "Ada, dok. Dulu gatal…" pada kutipan pendek | Sapaan "dok" dihitung fakta klinis sehingga jangkar ulang gagal | "dok" menjadi kata umum (`37fa0d0`). Kutipan tanya + jawaban utuh sempat ditambah lalu **dicabut** karena validation turun 0,813 → 0,771 (`98b8f06`). |
+| A SNR 20 dua kanal: alergi hilang | VAD tidak memotong jeda pada kanal berderau; satu segmen menelan semua pertanyaan dokter sehingga urutan tanya-jawab rusak | `STT_SPLIT_SENTENCES=true`: segmen > 8 dtk dipecah di akhir kalimat dengan waktu interpolasi karakter (`84a971f`). |
+| Pemecahan memakai `word_timestamps` | Mengubah decoding faster-whisper: pada A tempo 0,9 kalimat diagnosis hilang dan kalimat lain berulang (stabilitas v2 0/5) | **Ditolak.** Perbaikan "458" pada A campuran di v2 ternyata efek perubahan decoding, bukan perbaikan. |
+| Segmen kembar berturut-turut | Pengulangan Whisper | Segmen final yang sama persis berturut-turut dibuang. |
+| B tempo / SNR 10: "Demam" didengar "Memang" | STT pada suara eSpeak terdistorsi | Hotword Whisper "demam" ditambah (`8bfaba4`). Sisanya dicatat sebagai batas suara sintetis. |
+
+**Konsekuensi.** Validation teks setelah perubahan validator: recall ternormalisasi 0,813, presisi 0,260 (sama dengan sebelum enklitik). Hasil stabilitas v3 dan STT ditambahkan di bawah.

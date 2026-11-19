@@ -63,6 +63,8 @@ SECTION: dict[ClinicalField, Section] = {
     "rencana": "P",
 }
 SECTIONS: tuple[Section, ...] = ("S", "O", "A", "P")
+# Batas karakter (3600) yang menjaga ukuran konteks; batas segmen hanya pengaman.
+MAX_WINDOW_SEGMENTS = 20
 
 
 class Provider(Protocol):
@@ -95,7 +97,7 @@ def windows(segments: list[AnalyzeSegment]) -> Iterable[list[AnalyzeSegment]]:
                 part = fragment[start : start + 1500]
                 if not part.strip():
                     continue
-                if window and (characters + len(part) > 3600 or len(window) == 10):
+                if window and (characters + len(part) > 3600 or len(window) == MAX_WINDOW_SEGMENTS):
                     yield window
                     window = [window[-1]] if len(window[-1].text) + len(part) <= 3600 else []
                     characters = sum(len(item.text) for item in window)
