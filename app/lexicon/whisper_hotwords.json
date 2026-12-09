@@ -4,6 +4,7 @@
   "tekanan darah", "nadi", "suhu", "mmHg", "miligram", "mikrogram",
   "amlodipin", "metformin", "parasetamol", "amoksisilin", "clopidogrel",
   "HbA1c", "GDS", "kreatinin", "profil lipid", "darah lengkap", "trombosit",
-  "hipertensi", "diabetes melitus"
+  "hipertensi", "diabetes melitus", "saturasi oksigen", "SpO2",
+  "fase syok", "Dengue Shock Syndrome", "asites"
  ]
 }

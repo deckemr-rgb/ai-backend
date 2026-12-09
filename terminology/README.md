@@ -11,6 +11,21 @@ uv run --locked python -m eval.run_terminology_smoke --database .local/terminolo
 
 Arahkan `TERMINOLOGY_DATABASE` ke berkas keluaran dan jalankan `AI_PROVIDER=local`. Endpoint pencarian, lookup, serta status tabel tersedia dengan indeks ini. `ANALYSIS_PROVIDER=ollama` mengaktifkan pemetaan pada alur analisis. Fixture memakai embedding trigram dan pemilih peringkat pertama yang deterministik. Prefix `FAKE-`, versi `fixture-*`, dan label `CONTOH FIKTIF` membedakan hasil pengembangan.
 
+## Subset ICD untuk demo lokal
+
+```powershell
+uv run --locked python -m terminology.importers.build --demo-icd --output .local/terminology-icd-demo-2010.sqlite
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/demo-up-native.ps1 -RuntimeRoot D:/MedVoice-Tools -RefreshAI -TrainingPort 5190
+```
+
+[Daftar 10 kode demo](fixtures/icd_demo_2010.csv) memuat lima ICD-10 dan lima ICD-9-CM dari rilis 2010, dengan label Indonesia dan sinonim pencarian. [WHO ICD-10 2010](https://icd.who.int/browse10/2010/en) · [CMS ICD-9-CM v28](https://www.cms.gov/medicare/coding-billing/icd-10-codes/icd-9-cm-diagnosis-procedure-codes-abbreviated-and-full-code-titles)
+
+Indeks demo mempertahankan kode `FAKE-` yang sudah ada. MedVoice mengisi ICD-10 otomatis bila diagnosis yang dinyatakan dokter cocok tepat dengan satu nama atau sinonim dalam katalog dan didukung oleh kutipan. Dugaan, negasi, riwayat, dan kecocokan ganda tidak diisikan otomatis. Pisahkan sinonim yang berdiri sendiri dengan titik koma pada CSV. Bangun ulang indeks lama agar pencocokan tepat tersedia.
+
+Dokter meninjau hasil di Kode Terminologi dan dapat mengganti atau mengosongkan kode sebelum menyetujui SOAP. Sesi fiktif `SIMULASI-ICD-DENGUE-2010` dari seed demo menampilkan lima kode final di tiap panel ringkasan pengiriman internal.
+
+Untuk ICD-9-CM, pengisian otomatis juga memerlukan kutipan dokter yang menyebut bahwa tindakan tersebut sudah dilakukan. Nama atau sinonim tindakan harus cocok tepat dengan satu entri katalog. Pencatatan rencana, penyangkalan, dan riwayat tindakan tidak memenuhi syarat ini.
+
 ## Berkas resmi yang diperlukan
 
 | Sistem | Berkas dan metadata |

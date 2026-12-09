@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from app.core.consult_vocabulary import drug_names
+
 FOLDER = Path(__file__).resolve().parents[1] / "lexicon"
 
 
@@ -27,6 +29,7 @@ BRAND_TO_GENERIC: dict[str, str] = {
     brand: str(generic).casefold() for brand, generic in load("obat_merek_generik").items()
 }
 LAY_TO_MEDICAL: dict[str, str] = {key: str(value) for key, value in load("awam_medis").items()}
+ICD_SEARCH_TERMS: dict[str, str] = {key: str(value) for key, value in load("pencarian_icd").items()}
 ABBREVIATIONS: dict[str, str] = {key: str(value) for key, value in load("singkatan").items()}
 CLINICAL_TERMS: tuple[str, ...] = tuple(load("istilah_klinis"))
 MIXED_TERMS: dict[str, str] = {key: str(value) for key, value in load("istilah_campuran").items()}
@@ -34,5 +37,5 @@ WHISPER_TERMS: tuple[str, ...] = tuple(
     json.loads((FOLDER / "whisper_hotwords.json").read_text(encoding="utf-8-sig"))["istilah"]
 )
 ALL_DRUG_NAMES: tuple[str, ...] = tuple(
-    sorted({*GENERIC_DRUGS, *DRUG_VARIANTS, *BRAND_TO_GENERIC}, key=len, reverse=True)
+    sorted({*GENERIC_DRUGS, *DRUG_VARIANTS, *BRAND_TO_GENERIC, *drug_names}, key=len, reverse=True)
 )

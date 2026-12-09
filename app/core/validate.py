@@ -27,10 +27,15 @@ NEGATION = re.compile(
     r"belum (?:ada|minum|pernah)|menyangkal|disangkal|bukan)\b",
     re.I,
 )
-UNCERTAIN = re.compile(r"\b(?:dugaan|diduga|kemungkinan|mungkin|curiga|suspek|mengarah ke)\b", re.I)
+PROCEDURE_INTERRUPTED = re.compile(r"\b(?:menolak|ditolak|dibatalkan|membatalkan|ditunda)\b", re.I)
+UNCERTAIN = re.compile(
+    r"\b(?:dugaan|diduga|kemungkinan|mungkin|curiga|suspek|mengarah ke|"
+    r"diagnosis (?:kerja|banding)|ddx)\b",
+    re.I,
+)
 PLANNED = re.compile(
     r"\b(?:akan|nanti|kita cek|saya minta|rujuk|ulang|dijadwalkan|rencana\w*|direncanakan|"
-    r"dipertimbangkan|mempertimbangkan)\b",
+    r"dipertimbangkan|mempertimbangkan|disarankan|direkomendasikan)\b",
     re.I,
 )
 # Istilah tanda vital; `tanda_vital` tanpa istilah ini atau tanpa angka bukan pengukuran vital.
@@ -60,6 +65,11 @@ LAB_TERMS = re.compile(
 )
 BP = re.compile(r"\b(\d{2,3})\s*(?:/|per)\s*(\d{2,3})\b", re.I)
 VITAL = re.compile(r"\b(suhu|nadi)\s*(?:tubuh\s*)?(\d+(?:[.,]\d+)?)", re.I)
+SHOCK_ASSESSMENT = re.compile(
+    r"(?<![^.!?;])\s*(?:pasien\s+)?(?:sudah\s+)?"
+    r"(?:masuk|memasuki|berada dalam)\s+fase syok\s*(?=[.!?;]|$)",
+    re.I,
+)
 UNITS = re.compile(
     r"\b\d+(?:[.,]\d+)?\s*(?:mg|miligram|mcg|mikrogram|ml|mili|mililiter|"
     r"mmhg|kg|kilo|persen|x/menit|kali per menit|tablet|iu|°c)\b|\d+(?:[.,]\d+)?\s*%",
@@ -110,6 +120,7 @@ PATTERNS: tuple[tuple[MissedKind, re.Pattern[str]], ...] = (
     ("istilah_vocab", VOCAB),
 )
 UNSUPPORTED_FACTS = {
+    "audio_perlu_konfirmasi",
     "bukti_hanya_pertanyaan",
     "dosis_tidak_didukung",
     "negasi_tidak_didukung",
@@ -125,6 +136,7 @@ CORRECTION_DENIED = re.compile(r"\bbukan\b([^.;!?]*)", re.I)
 
 
 class ClinicalStatement(Contract):
+    detail_minor: bool = False
     field: ClinicalField
     status: ItemStatus
     teks: str = Field(min_length=1, max_length=700)
@@ -183,7 +195,9 @@ def matched_quote(source: str, evidence: str) -> str:
         starts.append(starts[-1] + len(word) + 1)
     start = tokens[bisect_right(starts, left) - 1].start()
     end = tokens[bisect_right(starts, right - 1) - 1].end()
-    if trailing_question := re.match(r"^[^.!?]*\?", source[end:]):
+    if trailing_negative := re.match(r"\s*\(-\)", source[end:]):
+        end += trailing_negative.end()
+    elif trailing_question := re.match(r"^[^.!?]*\?", source[end:]):
         end += trailing_question.end()
     elif trailing_percent := re.match(r"\s*%", source[end:]):
         end += trailing_percent.end()
@@ -266,7 +280,14 @@ def negates(evidence: str, statement: str) -> bool:
     return False
 
 
-def reclassify(field: ClinicalField, statement: str, speaker: str) -> ClinicalField:
+def reclassify(field: ClinicalField, statement: str, speaker: str, evidence: str) -> ClinicalField:
+    if (
+        field in {"keluhan_utama", "keluhan_lain", "pemeriksaan_fisik"}
+        and speaker == "dokter"
+        and SHOCK_ASSESSMENT.search(statement)
+        and SHOCK_ASSESSMENT.search(evidence)
+    ):
+        return "diagnosis"
     # `tanda_vital` hanya untuk pengukuran vital. Nilai laboratorium menjadi penunjang,
     # pernyataan tanpa angka menjadi keluhan atau pemeriksaan sesuai penutur.
     vital = VITAL_TERMS.search(statement) or BP.search(statement)
@@ -329,7 +350,7 @@ def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> I
             "alergi",
         }:
             verdict = "ditolak"
-        field = reclassify(candidate.field, candidate.teks, speaker)
+        field = reclassify(candidate.field, candidate.teks, speaker, evidence)
         if field != candidate.field:
             candidate = candidate.model_copy(update={"field": field})
         if status == "dinyatakan_dokter" and speaker != "dokter":
@@ -338,8 +359,9 @@ def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> I
         elif status == "dilaporkan_pasien" and speaker == "dokter":
             # Status mengikuti segmen penutur; segmen dokter berisi pernyataan dokter.
             status = "dinyatakan_dokter"
-        negated = negates(evidence, candidate.teks)
-        asserts_negation = bool(NEGATION.search(candidate.teks))
+        symbolic_negative = evidence.rstrip(" .").endswith("(-)") and "," not in evidence
+        negated = symbolic_negative or negates(evidence, candidate.teks)
+        asserts_negation = bool(NEGATION.search(candidate.teks) or "(-)" in candidate.teks)
         if status == "dinegasi" and not negated:
             status = "dinyatakan_dokter" if speaker == "dokter" else "dilaporkan_pasien"
             if not asserts_negation:
@@ -366,6 +388,8 @@ def validate(candidate: ExtractedItem, segments: dict[int, AnalyzeSegment]) -> I
             field = negated_field(candidate.field, candidate.teks)
             if field != candidate.field:
                 candidate = candidate.model_copy(update={"field": field})
+        if candidate.field in {"penunjang", "tindakan"} and PROCEDURE_INTERRUPTED.search(evidence):
+            reasons.append("status_tindakan_perlu_tinjauan")
         dosage = normalize_dose(candidate.dosis)
         asserted_numbers = numbers(normalize_dose(candidate.teks) + " " + dosage)
         unsupported_numbers = asserted_numbers - numbers(normalize_dose(evidence))

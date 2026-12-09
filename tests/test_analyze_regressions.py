@@ -55,6 +55,8 @@ def test_bp_quote_points_to_answer() -> None:
     result = analyze(AnalyzeRequest(segments=[source]), llm, "uji")
     [item] = result.items
     assert "158/96" in item.evidence
+    assert item.verdict == "ditandai"
+    assert "pembicara_perlu_konfirmasi" in item.reasons
     assert "angka_tidak_didukung" not in item.reasons
     assert "teks_tidak_didukung" not in item.reasons
     assert any("158/96" in sentence.text for sentence in result.soap)
@@ -177,6 +179,8 @@ class WindowVariant(QuotePicker):
     def generate(self, prompt: str, data: str, schema: dict[str, Any]) -> str:
         self.calls += 1
         items = []
+        if "ids" in schema["properties"]:
+            return json.dumps({"ids": [0, 12, 24]})
         for row in json.loads(data):
             words = row["text"].rstrip(".").split()
             if self.calls % 2 == 0:
@@ -205,6 +209,7 @@ def test_overlapping_windows_no_duplicates() -> None:
         for idx in item.segment_idxs:
             per_segment[idx] = per_segment.get(idx, 0) + 1
     assert per_segment == {i: 1 for i in range(25)}
+    assert [r.evidence_item_indexes for r in result.soap if r.section == "S"] == [[0], [12], [24]]
 
 
 def test_speaker_correction_last_value_wins() -> None:
@@ -333,6 +338,8 @@ class SlowWindows(WindowVariant):
     """Setiap panggilan menunggu 0,3 detik; urutan kata tetap agar hasil dapat dibandingkan."""
 
     def generate(self, prompt: str, data: str, schema: dict[str, Any]) -> str:
+        if "ids" in schema["properties"]:
+            return super().generate(prompt, data, schema)
         time.sleep(0.3)
         rows = json.loads(data)
         return json.dumps(

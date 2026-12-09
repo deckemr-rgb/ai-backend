@@ -90,7 +90,6 @@ def score(text: str) -> float:
 
 def infer(texts: Sequence[str]) -> list[Speaker]:
     roles: list[Speaker] = []
-    previous: Speaker | None = None
     asked = False
     for text in texts:
         value = score(text)
@@ -103,10 +102,9 @@ def infer(texts: Sequence[str]) -> list[Speaker]:
             # Segmen netral setelah pertanyaan dokter biasanya jawaban.
             role = "pasien"
         else:
-            role = previous or "dokter"
+            role = "tidak_diketahui"
         roles.append(role)
         asked = role == "dokter" and bool(QUESTION.search(text))
-        previous = role
     return roles
 
 

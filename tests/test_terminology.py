@@ -1,3 +1,4 @@
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from random import Random
@@ -123,6 +124,112 @@ def test_review_states_are_preserved(index: Terminology, item: Item) -> None:
         map_codes(index, [item], fixture_ranker, max_seconds=0)
 
 
+def test_ascites_and_planned_infusion_show_distinct_code_states(tmp_path: Path, item: Item) -> None:
+    path = tmp_path / "icd.sqlite"
+    entries = read_entries([ROOT / "fixtures" / "icd_demo_2010.csv"], fixture=False)
+    embedder = FixtureEmbedder()
+    build(path, entries, FIXTURE_EMBEDDING, embedder)
+    index = Terminology(path, embedder)
+    text = "asites, yang disertai ketidakseimbangan elektrolit ringan"
+    diagnosis = item.model_copy(
+        update={
+            "teks": text,
+            "evidence": "Berdasarkan pemeriksaan dan riwayat medis, diagnosis saya adalah " + text,
+            "verdict": "ditandai",
+            "reasons": ["status_negasi_dikoreksi"],
+        }
+    )
+    action = "injeksi atau infus elektrolit melalui pembuluh darah vena"
+    planned = item.model_copy(
+        update={
+            "field": "tindakan",
+            "teks": action,
+            "evidence": "Kami akan melakukan tindakan " + action,
+            "status": "direncanakan",
+        }
+    )
+    dx, plan = map_codes(index, [diagnosis, planned], fixture_ranker)
+    assert (dx.state, dx.final_code) == ("terisi", "R18")
+    assert (plan.state, plan.suggested_code, plan.final_code) == ("kosong", "99.18", "")
+    invalid = diagnosis.model_copy(
+        update={"reasons": ["status_negasi_dikoreksi", "teks_tidak_didukung"]}
+    )
+    history = diagnosis.model_copy(update={"evidence": "Riwayat diagnosis pasien adalah " + text})
+    assert all(not code.final_code for code in map_codes(index, [invalid, history], fixture_ranker))
+
+
+def test_autofill_requires_unique_supported_confirmed_diagnosis(tmp_path: Path, item: Item) -> None:
+    entries = read_entries([ROOT / "fixtures" / "icd_demo_2010.csv"], fixture=False)
+    embedder = FixtureEmbedder()
+    target = tmp_path / "exact.sqlite"
+    build(target, entries, FIXTURE_EMBEDDING, embedder)
+    exact = Terminology(target, embedder)
+    diagnosis = item.model_copy(
+        update={"teks": "Dengue Shock Syndrome", "evidence": "Diagnosis: Dengue Shock Syndrome."}
+    )
+    (filled,) = map_codes(exact, [diagnosis], fixture_ranker)
+    assert (filled.state, filled.final_code, filled.suggested_display) == (
+        "terisi",
+        "A91",
+        "Demam berdarah dengue",
+    )
+    variants = [
+        {"evidence": "Riwayat Dengue Shock Syndrome."},
+        {"evidence": "Risiko Dengue Shock Syndrome."},
+        {"evidence": "Kemungkinan Dengue Shock Syndrome."},
+        {"evidence": "Dengue Shock Syndrome atau diagnosis lain."},
+        {"evidence": "Tidak ada Dengue Shock Syndrome."},
+        {"evidence": "Fase syok."},
+        {"teks": "fase syok"},
+        {"status": "dilaporkan_pasien"},
+        {"verdict": "ditandai"},
+    ]
+    assert all(
+        result.final_code == ""
+        for result in map_codes(
+            exact, [diagnosis.model_copy(update=patch) for patch in variants], fixture_ranker
+        )
+    )
+    ambiguous = tmp_path / "ambiguous.sqlite"
+    a91 = next(entry for entry in entries if entry.code == "A91")
+    build(ambiguous, [*entries, replace(a91, code="A90")], FIXTURE_EMBEDDING, embedder)
+    (review,) = map_codes(Terminology(ambiguous, embedder), [diagnosis], fixture_ranker)
+    assert not review.final_code
+
+
+def test_autofill_procedure_requires_explicit_completion(tmp_path: Path, item: Item) -> None:
+    path = tmp_path / "procedures.sqlite"
+    entries = read_entries([ROOT / "fixtures" / "icd_demo_2010.csv"], fixture=False)
+    embedder = FixtureEmbedder()
+    build(path, entries, FIXTURE_EMBEDDING, embedder)
+    index = Terminology(path, embedder)
+    procedure = item.model_copy(
+        update={
+            "field": "tindakan",
+            "teks": "Sudah dilakukan transfusi trombosit",
+            "evidence": "Sudah dilakukan transfusi trombosit.",
+        }
+    )
+    for text in [procedure.teks, "transfusi trombosit"]:
+        (filled,) = map_codes(index, [procedure.model_copy(update={"teks": text})], fixture_ranker)
+        assert (filled.system, filled.state, filled.final_code) == ("ICD9CM", "terisi", "99.05")
+    rejected = [
+        {"evidence": "Transfusi trombosit."},
+        {"evidence": "Belum dilakukan transfusi trombosit."},
+        {"evidence": "Apakah sudah dilakukan transfusi trombosit?"},
+        {"evidence": "Jika sudah dilakukan transfusi trombosit."},
+        {"evidence": "Pemeriksaan sudah dilakukan. Transfusi trombosit diperlukan."},
+        {"evidence": "Pemeriksaan sudah dilakukan terkait transfusi trombosit."},
+        {"evidence": "Riwayat: sudah dilakukan transfusi trombosit."},
+        {"status": "direncanakan"},
+        {"status": "dilaporkan_pasien"},
+    ]
+    results = map_codes(
+        index, [procedure.model_copy(update=patch) for patch in rejected], fixture_ranker
+    )
+    assert all(result.final_code == "" for result in results)
+
+
 def test_ollama_term_selection_and_embedding_protocol() -> None:
     class FakeOllama(OllamaClient):
         def request(
@@ -145,3 +252,28 @@ def test_ollama_term_selection_and_embedding_protocol() -> None:
         client.embed(["invalid"])
     allowed = [Candidate(code="FAKE-KFA-001", display="Contoh obat fiktif", sim=0.9)]
     assert select_with_ollama(client, "obat", allowed) == "FAKE-KFA-001"
+
+
+def test_official_title_is_review_only(tmp_path: Path, item: Item) -> None:
+    import sqlite3
+
+    path = tmp_path / "index.sqlite"
+    entries = read_entries([ROOT / "fixtures/icd_demo_2010.csv"], fixture=False)
+    build(path, entries, FIXTURE_EMBEDDING, FixtureEmbedder())
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE reference(system,code,title,terminal)")
+        db.execute("INSERT INTO reference VALUES ('ICD10','R18','Ascites',1)")
+        db.execute("DELETE FROM exact_terms")
+    index = Terminology(path, FixtureEmbedder())
+    statement = item.model_copy(
+        update={"teks": "Ascites", "evidence": "Diagnosis saya adalah Ascites."}
+    )
+    (suggestion,) = map_codes(index, [statement], fixture_ranker)
+    assert (suggestion.suggested_code, suggestion.final_code, suggestion.state) == (
+        "R18",
+        "",
+        "saran",
+    )
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO reference VALUES ('ICD10','TEST','Ascites',1)")
+    assert index.reference_title("ICD10", "Ascites") is None

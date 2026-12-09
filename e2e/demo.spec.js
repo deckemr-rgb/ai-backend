@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { appendFileSync, readFileSync } from "node:fs";
 
 const seed = readFileSync(new URL("../../BE-MEDVOICE/cmd/seed/main.go", import.meta.url), "utf8");
-const credentials = { username: "budi@rs-saya.example", password: seed.match(/passDoctor\s*=\s*"([^"]+)"/)?.[1] };
+const credentials = { username: "budi@rs-saya.example", password: process.env.MEDVOICE_DEMO_PASSWORD || seed.match(/passDoctor\s*=\s*"([^"]+)"/)?.[1] };
 
 async function signIn(page) {
   await page.goto("/ui/");
@@ -109,4 +109,37 @@ test("putusnya kanal pratinjau tidak menghentikan rekaman fiktif", async ({ page
   await expect(page.getByText(/Draft AI.+perlu review/)).toBeVisible();
   await page.getByRole("tab", { name: "Transkrip", exact: true }).click();
   await expect(page.locator("[id^=seg]").first()).toBeVisible();
+});
+
+test("kode prosedur bersumber dari katalog dan dapat ditinjau setelah audio dokter diproses", async ({ page, request }) => {
+  const audio = process.env.MEDVOICE_PLATELET_FIXTURE;
+  test.skip(!audio, "Membutuhkan audio dokter fiktif yang menyatakan transfusi trombosit sudah dilakukan");
+  await signIn(page);
+  const login = await request.post("/v1/auth/login", { data: credentials });
+  expect(login.ok()).toBeTruthy();
+  const headers = { Authorization: "Bearer " + (await login.json()).data.access_token };
+  const created = await request.post("/v1/sessions", { headers, data: {
+    no_rawat: "FIKTIF-V2-" + Date.now(), consent: { given: true, recorded_by: "Simulasi sintetis" },
+  } });
+  expect(created.ok()).toBeTruthy();
+  const id = (await created.json()).data.id;
+  const path = "/v1/sessions/" + id;
+  const upload = await request.post(path + "/audio", { headers, multipart: {
+    dokter: { name: "simulasi.wav", mimeType: "audio/wav", buffer: readFileSync(audio) },
+  } });
+  expect(upload.ok()).toBeTruthy();
+  expect((await request.post(path + "/finish", { headers })).ok()).toBeTruthy();
+  const state = async () => (await (await request.get(path, { headers })).json()).data.status;
+  await expect.poll(state, { timeout: 320000, intervals: [1000, 3000] }).not.toBe("processing");
+  expect(await state()).toBe("review");
+  await page.goto("/ui/#/session/" + id);
+  await page.getByRole("tab", { name: /Kode Terminologi/ }).click();
+  const card = page.locator("article.cd").filter({ has: page.getByText("99.05", { exact: true }) });
+  await expect(card.getByText(/Terisi otomatis/)).toBeVisible();
+  await card.getByText("Sumber kode").click();
+  await expect(card.getByRole("link", { name: "CMS ICD-9-CM v28" })).toBeVisible();
+  await card.getByRole("button", { name: "Ganti" }).click();
+  await expect(card.getByRole("button", { name: "Kosongkan kode ini" })).toBeVisible();
+  if (process.env.MEDVOICE_TEST_LOCAL_SUBMIT === "1") await finishReview(page);
+  console.log("SESI_SIMULASI=" + id);
 });

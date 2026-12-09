@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 from app.api.schemas import AnalyzeRequest, AnalyzeResult, AnalyzeSegment, ClinicalField, Contract
 from app.config import Settings
 from app.core.analyze import PROMPT_VERSIONS
+from app.core.numbers import normalize_spoken
 from app.core.validate import UNSUPPORTED_FACTS, normalize, omissions
 
 
@@ -92,13 +93,20 @@ def main() -> None:
             for row in result.soap
         )
         evidenced_count = sum(bool(row.evidence_item_indexes) for row in result.soap)
-        source = {segment.idx: segment.text for segment in scenario.segments}
+        source = {
+            segment.idx: segment.text
+            if segment.audio_review == "confirm"
+            else normalize_spoken(segment.text)
+            for segment in scenario.segments
+        }
         quotes_valid = all(
             item.evidence in " ".join(source.get(idx, "") for idx in item.segment_idxs)
             for item in usable
         )
         speaker_valid = not scenario.mixed or all(
-            item.status != "dinyatakan_dokter" for item in usable
+            item.status != "dinyatakan_dokter"
+            or (item.verdict == "ditandai" and "pembicara_perlu_konfirmasi" in item.reasons)
+            for item in usable
         )
         probe = normalize(scenario.omission_probe)
         without_probe = [

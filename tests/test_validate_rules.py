@@ -29,6 +29,23 @@ def test_doctor_segment_sets_doctor_status() -> None:
     assert (field, status, reasons) == ("tanda_vital", "dinyatakan_dokter", [])
 
 
+@pytest.mark.parametrize(
+    ("text", "speaker", "expected"),
+    [
+        ("Diagnosis tercatat. Pasien masuk fase syok.", "dokter", "diagnosis"),
+        ("Kemungkinan pasien masuk fase syok.", "dokter", "keluhan_utama"),
+        ("Pasien masuk fase syok.", "pasien", "keluhan_utama"),
+    ],
+)
+def test_shock_phase_keeps_speaker_and_certainty(
+    text: str, speaker: Speaker, expected: ClinicalField
+) -> None:
+    assert (
+        check(text, "keluhan_utama", "dinyatakan_dokter", "Pasien masuk fase syok", speaker)[0]
+        == expected
+    )
+
+
 def test_unknown_speaker_keeps_patient_status() -> None:
     assert (
         check(

@@ -4,6 +4,11 @@ param(
     [ValidateRange(1024, 65535)][int]$GoPort = 28099,
     [ValidateRange(1024, 65535)][int]$AiPort = 28009,
     [ValidateRange(1024, 65535)][int]$PostgresPort = 26508,
+    [ValidateRange(0, 65535)][int]$TrainingPort = 0,
+    [ValidateSet('large-v3', 'large-v3-turbo')][string]$SttModel = 'large-v3-turbo',
+    [switch]$RefreshFrontend,
+    [switch]$RefreshAI,
+    [switch]$RefreshBackend,
     [switch]$SkipWarmup,
     # Hanya untuk percakapan fiktif yang disengaja dijadikan bahan evaluasi: audio dipindah ke audio/_kept.
     [switch]$KeepAudio
@@ -17,9 +22,12 @@ $frontend = (Resolve-Path (Join-Path $DemoRoot '../FE-MEDVOICE')).Path
 $pgBin = Join-Path $runtime 'postgresql-16.14/pgsql/bin'
 $go = Join-Path $runtime 'go1.27.3/go/bin/go.exe'
 $ollama = Join-Path $runtime 'ollama-0.40.16/ollama.exe'
-$sttModel = 'large-v3'  # ADR 012: angka dan negasi lebih andal daripada turbo
 $stt = Join-Path $runtime "models-ranged/$sttModel"
 $terms = Join-Path $DemoRoot '.local/terminology-fiktif.sqlite'
+$demoICD = Join-Path $DemoRoot '.local/terminology-icd-demo-2010.sqlite'
+if (Test-Path -LiteralPath $demoICD) { $terms = $demoICD }
+$catalog = Join-Path $DemoRoot '.local/terminology-who-cms-2010.sqlite'
+if (Test-Path -LiteralPath $catalog) { $terms = $catalog }
 $cachedDependencies = Join-Path $runtime 'fe-deps-1ee44a5/node_modules'
 foreach ($path in @($pgBin, $go, $ollama, $stt, $terms, $cachedDependencies)) {
     if (-not (Test-Path -LiteralPath $path)) { throw "Aset demo lokal belum tersedia di $path" }
@@ -49,12 +57,58 @@ function Start-LocalService([string]$Name, [string]$Executable, [string[]]$Argum
     $null = Start-Process @parameters
 }
 
-function Wait-LocalHttp([string]$Url) {
+function Wait-LocalHttp([string]$Url, [hashtable]$Headers = @{}) {
     $limit = (Get-Date).AddSeconds(90)
     while ((Get-Date) -lt $limit) {
-        try { Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 3 | Out-Null; return } catch { Start-Sleep -Seconds 2 }
+        try { Invoke-WebRequest -UseBasicParsing -Uri $Url -Headers $Headers -TimeoutSec 3 | Out-Null; return } catch { Start-Sleep -Seconds 2 }
     }
     throw "Layanan demo belum menjawab $Url"
+}
+
+function Restart-NativeWeb {
+    $listeners = @(Get-NetTCPConnection -LocalPort $WebPort -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique)
+    foreach ($listener in $listeners) {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId = $listener"
+        if (-not $process -or $process.Name -ne 'node.exe' -or
+            $process.CommandLine -notmatch 'node_modules/vite/bin/vite.js.+vite\.native\.config\.mjs') {
+            throw "Port $WebPort sedang dipakai proses selain frontend demo."
+        }
+        Stop-Process -Id $listener -ErrorAction Stop
+    }
+    Start-NativeWeb
+}
+
+function Start-NativeWeb {
+$web = Join-Path $work 'web'
+$null = New-Item -ItemType Directory -Force -Path $web
+foreach ($entry in @('index.html', 'package.json', 'vite.config.js', 'src', 'public')) {
+    Copy-Item -LiteralPath (Join-Path $frontend $entry) -Destination $web -Recurse -Force
+}
+$localDependencies = Join-Path $web 'node_modules'
+if (-not (Test-Path -LiteralPath $localDependencies)) {
+    $null = New-Item -ItemType Junction -Path $localDependencies -Target $cachedDependencies
+}
+$env:DEV_PORT = "$WebPort"
+$env:DEV_API_UPSTREAM = "http://127.0.0.1:$GoPort"
+$env:MEDVOICE_VITE_DEPS = $cachedDependencies
+if ($TrainingPort) {
+    $env:VITE_MEDVOICE_TRAINING = '1'
+    $env:MEDVOICE_TRAINING_UPSTREAM = "http://127.0.0.1:$TrainingPort"
+} else {
+    Remove-Item Env:VITE_MEDVOICE_TRAINING, Env:MEDVOICE_TRAINING_UPSTREAM -ErrorAction SilentlyContinue
+}
+$nativeVite = @'
+import base from "./vite.config.js";
+import { defineConfig, mergeConfig, searchForWorkspaceRoot } from "vite";
+
+export default defineConfig((environment) => mergeConfig(base(environment), {
+  server: { fs: { allow: [searchForWorkspaceRoot(process.cwd()), process.env.MEDVOICE_VITE_DEPS] } },
+}));
+'@
+[IO.File]::WriteAllText((Join-Path $web 'vite.native.config.mjs'), $nativeVite, (New-Object Text.UTF8Encoding($false)))
+Start-LocalService 'web' $node @('node_modules/vite/bin/vite.js', '--strictPort', '--config', 'vite.native.config.mjs') $web
+Wait-LocalHttp "http://localhost:$WebPort/ui/"
 }
 
 $identityFile = Join-Path $work 'secrets.json'
@@ -63,15 +117,28 @@ if (-not (Test-Path -LiteralPath $identityFile)) {
         ConvertTo-Json | Set-Content -LiteralPath $identityFile -Encoding UTF8
 }
 $identity = Get-Content -LiteralPath $identityFile -Raw -Encoding UTF8 | ConvertFrom-Json
+$env:OLLAMA_HOST = '127.0.0.1:21434'
+$env:OLLAMA_URL = "http://$env:OLLAMA_HOST"
+$env:OLLAMA_NO_CLOUD = 'true'
+$env:OLLAMA_NUM_PARALLEL = '1'
+$env:OLLAMA_MODELS = Join-Path $runtime 'ollama-models'
+$env:OLLAMA_MODEL = 'qwen2.5:7b-instruct-q4_K_M'
+try { $null = Invoke-RestMethod "$env:OLLAMA_URL/api/version" -TimeoutSec 3 } catch {
+    Start-LocalService 'ollama' $ollama @('serve') $work
+    Wait-LocalHttp "$env:OLLAMA_URL/api/version"
+}
+$models = Invoke-RestMethod "$env:OLLAMA_URL/api/tags" -TimeoutSec 5
+if ($env:OLLAMA_MODEL -notin $models.models.name) { throw "Model ekstraksi $env:OLLAMA_MODEL tidak tersedia di $env:OLLAMA_URL" }
 $running = $false
 try {
     $status = Invoke-RestMethod -Uri "http://127.0.0.1:$AiPort/ai/v1/health" `
         -Headers @{ 'X-AI-Service-Key' = $identity.ai } -TimeoutSec 3
     $goReady = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$GoPort/readyz" -TimeoutSec 3
     $webReady = Invoke-WebRequest -UseBasicParsing -Uri "http://localhost:$WebPort/ui/" -TimeoutSec 3
-    $running = $status.stt.model -eq $sttModel -and $goReady.StatusCode -eq 200 -and $webReady.StatusCode -eq 200
+    $running = $status.stt.model -in @('large-v3', 'large-v3-turbo') -and $goReady.StatusCode -eq 200 -and $webReady.StatusCode -eq 200
 } catch { }
-if ($running) {
+if ($running -and -not $RefreshAI -and -not $RefreshBackend) {
+    if ($RefreshFrontend) { Restart-NativeWeb }
     if (-not $SkipWarmup -and $status.stt.status -ne 'loaded') {
         Wait-DemoWarmup @{ DEMO_AI_PORT = $AiPort; DEMO_AI_KEY = $identity.ai }
     }
@@ -105,14 +172,6 @@ $env:AI_BACKEND_URL = "http://127.0.0.1:$AiPort"
 $env:CORS_ALLOWED_ORIGINS = "http://localhost:$WebPort"
 $env:AUDIO_DIR = Join-Path $work 'audio'
 
-$env:OLLAMA_HOST = '127.0.0.1:11434'
-$env:OLLAMA_NO_CLOUD = 'true'
-$env:OLLAMA_NUM_PARALLEL = '1'  # 3 belum terbukti lebih cepat dan menambah KV cache di VRAM
-$env:OLLAMA_MODELS = Join-Path $runtime 'ollama-models'
-try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:11434/api/version' -TimeoutSec 3 | Out-Null } catch {
-    Start-LocalService 'ollama' $ollama @('serve') $work
-    Wait-LocalHttp 'http://127.0.0.1:11434/api/version'
-}
 $cuda = Get-ChildItem (Join-Path $runtime 'cuda12/nvidia') -Directory |
     ForEach-Object { Join-Path $_.FullName 'bin' } | Where-Object { Test-Path -LiteralPath $_ }
 $env:Path = ($cuda -join ';') + ';' + $env:Path
@@ -124,6 +183,49 @@ $env:ANALYSIS_BUDGET_SECONDS = '300'
 $env:STT_MODEL_PATH = $stt
 $env:API_HOST_PORT = "$AiPort"
 $env:TERMINOLOGY_DATABASE = $terms
+
+if ($running -and $RefreshBackend) {
+    $goListener = Get-NetTCPConnection -LocalPort $GoPort -State Listen -ErrorAction Stop | Select-Object -First 1
+    $old = (Get-Process -Id $goListener.OwningProcess).Path
+    $slotA = Join-Path $work 'server.exe'
+    $slotB = Join-Path $work 'server-next.exe'
+    if ($old -notin @($slotA, $slotB)) { throw "Port $GoPort bukan milik server demo lokal." }
+    $next = if ($old -eq $slotA) { $slotB } else { $slotA }
+    Push-Location $backend
+    try {
+        & $go build -o $next ./cmd/server
+        if ($LASTEXITCODE) { throw 'Build server demo gagal.' }
+        & $go run ./cmd/migrate
+        if ($LASTEXITCODE) { throw 'Migrasi demo gagal.' }
+    } finally { Pop-Location }
+    Stop-Process -Id $goListener.OwningProcess -ErrorAction Stop
+    Start-LocalService 'go' $next @() $work
+    try { Wait-LocalHttp "http://127.0.0.1:$GoPort/readyz" }
+    catch { Start-LocalService 'go' $old @() $work; throw }
+    if (-not $RefreshAI) {
+        if ($RefreshFrontend) { Restart-NativeWeb }
+        return
+    }
+}
+
+if ($running -and $RefreshAI) {
+    $listeners = @(Get-NetTCPConnection -LocalPort $AiPort -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique)
+    foreach ($listener in $listeners) {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId = $listener"
+        if (-not $process -or $process.Name -ne 'python.exe' -or $process.CommandLine -notmatch '\s-m\s+app(?:\s|$)') {
+            throw "Port $AiPort sedang dipakai proses selain layanan AI demo."
+        }
+        Stop-Process -Id $listener -ErrorAction Stop
+    }
+    Start-LocalService 'ai' $uv @('run', '--locked', '--extra', 'stt', 'python', '-m', 'app') $DemoRoot
+    Wait-LocalHttp "http://127.0.0.1:$AiPort/ai/v1/health" @{ 'X-AI-Service-Key' = $identity.ai }
+    if (-not $SkipWarmup) { Wait-DemoWarmup @{ DEMO_AI_PORT = $AiPort; DEMO_AI_KEY = $identity.ai } }
+    Wait-LocalHttp "http://127.0.0.1:$GoPort/readyz"
+    if ($RefreshFrontend) { Restart-NativeWeb }
+    Write-Output "MedVoice demo native tersedia di http://localhost:$WebPort/ui/"
+    return
+}
 
 Push-Location $backend
 try {
@@ -142,29 +244,7 @@ try {
 Start-LocalService 'ai' $uv @('run', '--locked', '--extra', 'stt', 'python', '-m', 'app') $DemoRoot
 Start-LocalService 'go' (Join-Path $work 'server.exe') @() $work
 
-$web = Join-Path $work 'web'
-$null = New-Item -ItemType Directory -Force -Path $web
-foreach ($entry in @('index.html', 'package.json', 'vite.config.js', 'src', 'public')) {
-    Copy-Item -LiteralPath (Join-Path $frontend $entry) -Destination $web -Recurse -Force
-}
-$localDependencies = Join-Path $web 'node_modules'
-if (-not (Test-Path -LiteralPath $localDependencies)) {
-    $null = New-Item -ItemType Junction -Path $localDependencies -Target $cachedDependencies
-}
-$env:DEV_PORT = "$WebPort"
-$env:DEV_API_UPSTREAM = "http://127.0.0.1:$GoPort"
-$env:MEDVOICE_VITE_DEPS = $cachedDependencies
-$nativeVite = @'
-import base from "./vite.config.js";
-import { defineConfig, mergeConfig, searchForWorkspaceRoot } from "vite";
-
-export default defineConfig((environment) => mergeConfig(base(environment), {
-  server: { fs: { allow: [searchForWorkspaceRoot(process.cwd()), process.env.MEDVOICE_VITE_DEPS] } },
-}));
-'@
-[IO.File]::WriteAllText((Join-Path $web 'vite.native.config.mjs'), $nativeVite, (New-Object Text.UTF8Encoding($false)))
-Start-LocalService 'web' $node @('node_modules/vite/bin/vite.js', '--strictPort', '--config', 'vite.native.config.mjs') $web
-Wait-LocalHttp "http://localhost:$WebPort/ui/"
+Start-NativeWeb
 Wait-LocalHttp "http://127.0.0.1:$GoPort/readyz"
 $identityPath = Join-Path $work 'visit-key'
 if (-not (Test-Path -LiteralPath $identityPath)) {

@@ -10,9 +10,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, BinaryIO, Protocol, cast
 
-from rapidfuzz import fuzz
-
-from app.api.schemas import Mode, ModelState, ModelStatus, Segment, TranscribeResult
+from app.api.schemas import AudioReview, Mode, ModelState, ModelStatus, Segment, TranscribeResult
 from app.config import Settings
 from app.core import lexicon
 from app.core.numbers import normalize_spoken
@@ -21,6 +19,30 @@ SAMPLE_RATE = 16000
 MAX_SECONDS = 3600
 BEAM_SIZES: dict[Mode, int] = {"": 5, "1": 1, "p": 1, "r": 3}
 MEDICAL_TERMS = ", ".join(lexicon.WHISPER_TERMS)[:600]
+SATURATION_MISHEARD = re.compile(
+    r"\bsatu\s+aksi\b(?=\s+(?:oksigen\b|(?:di\s+)?(?:\d{1,3}|"
+    r"(?:nol|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|seratus)"
+    r"(?:\s+(?:puluh|belas|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)){0,3})"
+    r"\s*(?:%|persen\b)))",
+    re.I,
+)
+DENGUE_SHOCK = re.compile(
+    r"\b(?:dengue|denggi|dengge)\s+(?:shock|syok|sok)\s+(?:syndrome|sindrom|sindrom[e])\b",
+    re.I,
+)
+SHOCK_PHASE = re.compile(r"\bfase\s+(?:shock|syok|sok)\b", re.I)
+ASCITES_VARIANT = re.compile(r"(\b(?:terdapat|tampak|ditemukan|adalah|ada)\s+)asitas\b", re.I)
+
+
+def normalize_medical_terms(text: str) -> str:
+    text = SATURATION_MISHEARD.sub(
+        lambda match: "Saturasi" if match[0][0].isupper() else "saturasi", text
+    )
+    text = DENGUE_SHOCK.sub("Dengue Shock Syndrome", text)
+    text = SHOCK_PHASE.sub(
+        lambda match: "Fase syok" if match[0][0].isupper() else "fase syok", text
+    )
+    return ASCITES_VARIANT.sub(r"\1asites", text)
 
 
 SPLIT_SECONDS = 8.0
@@ -46,12 +68,7 @@ def sentences(segment: "WhisperSegment") -> list[tuple[float, float, str]]:
 
 
 def repeated(text: str, segments: list[Segment]) -> bool:
-    folded = text.casefold()
-    for previous in segments[-3:]:
-        earlier = previous.text.casefold()
-        if earlier == folded or (len(folded) >= 25 and fuzz.ratio(earlier, folded) >= 92):
-            return True
-    return False
+    return any(previous.text == text for previous in segments)
 
 
 class STTError(Exception):
@@ -84,6 +101,43 @@ class WhisperModel(Protocol):
         hotwords: str,
         condition_on_previous_text: bool,
     ) -> tuple[Iterable[WhisperSegment], object]: ...
+
+
+def verify_medical_reading(
+    model: WhisperModel, audio: str, start: float, end: float, raw: str, candidate: str
+) -> tuple[str, AudioReview, str]:
+    # Compare a second, unprompted reading of the same PCM interval. Never import a new
+    # number, drug or clinical fact from this second pass.
+    if not 0 < end - start <= 30:
+        return raw, "confirm", ""
+    try:
+        with wave.open(audio, "rb") as source, BytesIO() as clip:
+            rate = source.getframerate()
+            offset = min(source.getnframes(), max(0, round(start * rate)))
+            source.setpos(offset)
+            with wave.open(clip, "wb") as part:
+                part.setparams(source.getparams())
+                part.writeframes(source.readframes(max(0, round(end * rate) - offset)))
+            clip.seek(0)
+            pieces, _ = model.transcribe(
+                clip,
+                language="id",
+                beam_size=3,
+                vad_filter=False,
+                initial_prompt="",
+                hotwords="",
+                condition_on_previous_text=False,
+            )
+            second = " ".join(s.text.strip() for s in pieces)
+    except Exception:
+        return raw, "confirm", ""
+
+    def words(value: str) -> list[str]:
+        return re.findall(r"\w+|[^\w\s]", value.casefold().strip(" .!?"))
+
+    if words(second) == words(candidate):
+        return candidate, "verified", second
+    return raw, "confirm", second[:20_000]
 
 
 def load_model(path: Path, settings: Settings) -> WhisperModel:
@@ -250,17 +304,48 @@ class STTEngine:
                 for piece_start, piece_end, piece in (
                     sentences(segment) if split else [(segment.start, segment.end, segment.text)]
                 ):
-                    text = piece.strip()
-                    if mode == "":
+                    text = normalize_medical_terms(piece.strip())
+                    audio_review: AudioReview = ""
+                    alternate = ""
+                    # An explicit choice between two quantities needs the doctor's decision.
+                    ambiguous = bool(
+                        re.search(
+                            r"\d+(?:[.,]\d+)?(?:\s*(?:mg|ml|mcg))?\s+atau\s+\d",
+                            normalize_spoken(piece),
+                            re.I,
+                        )
+                    )
+                    if (
+                        mode == ""
+                        and (text != piece.strip() or ambiguous)
+                        and isinstance(audio, str)
+                    ):
+                        text, audio_review, alternate = verify_medical_reading(
+                            model, audio, piece_start, piece_end, piece.strip(), text
+                        )
+                    if mode == "" and ambiguous:
+                        audio_review = "confirm"
+                    if mode == "" and audio_review != "confirm":
                         # Hanya transkrip final; pratinjau tetap mentah agar awalan stabil.
                         text = normalize_spoken(text)
-                    if not text or (mode == "" and repeated(text, segments)):
-                        # Whisper kadang mengulang kalimat yang sama (persis atau hampir sama).
+                    if not text:
                         continue
                     start = max(last_start, min(duration, round(piece_start * 1000)))
                     end = max(last_end, start, min(duration, round(piece_end * 1000)))
+                    # A repeated statement at a different time can be a clinical correction.
+                    if segments and start == segments[-1].start_ms and end == segments[-1].end_ms:
+                        if repeated(text, segments[-1:]) and piece.strip() == segments[-1].raw_text:
+                            continue
                     segments.append(
-                        Segment(idx=len(segments), start_ms=start, end_ms=end, text=text)
+                        Segment(
+                            idx=len(segments),
+                            start_ms=start,
+                            end_ms=end,
+                            text=text,
+                            raw_text=piece.strip(),
+                            audio_review=audio_review,
+                            alternate_text=alternate,
+                        )
                     )
                     last_start, last_end = start, end
         except Exception:

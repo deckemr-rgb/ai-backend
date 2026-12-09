@@ -323,6 +323,9 @@ def test_manual_fallback(failed_transport: bool) -> None:
     result = analyze(AnalyzeRequest(segments=[segment(0, "Uji fiktif.")]), llm, "uji-fiktif")
     assert result.attempts == (1 if failed_transport else 3)
     assert result.manual and not result.items and not result.soap and llm.released
+    assert result.extraction_error == (
+        "extraction_provider_unavailable" if failed_transport else "llm_json_invalid"
+    )
 
 
 def test_long_input_windows_overlap() -> None:
@@ -418,3 +421,53 @@ def test_ollama_transport_and_response_limits() -> None:
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_cancelled_procedure_preserves_verbatim_status() -> None:
+    source = segment(0, "Infus elektrolit yang direncanakan dibatalkan.")
+    item = validate(
+        ExtractedItem(
+            field="tindakan",
+            teks="Infus elektrolit",
+            evidence=source.text,
+            status="dinyatakan_dokter",
+            segment_idxs=[0],
+        ),
+        {0: source},
+    )
+    assert "status_tindakan_perlu_tinjauan" in item.reasons
+    assert [s.text for s in compose_soap([item]) if s.evidence_item_indexes] == [item.evidence]
+
+
+@pytest.mark.parametrize(
+    "speaker,should_extract", [("dokter", True), ("pasien", False), ("tidak_diketahui", False)]
+)
+def test_explicit_declaration_with_empty_model_result(
+    speaker: Speaker, should_extract: bool
+) -> None:
+    result = analyze(
+        AnalyzeRequest(segments=[segment(0, "Diagnosis saya adalah asites.", speaker)]),
+        MockOllama(['{"items":[]}']),
+        "fixture",
+    )
+    diagnoses = [item.teks for item in result.items if item.field == "diagnosis"]
+    assert diagnoses == (["asites"] if should_extract else [])
+
+
+def test_audio_dispute_blocks_automatic_assessment() -> None:
+    source = segment(0, "Diagnosis saya adalah asites.").model_copy(
+        update={"audio_review": "confirm"}
+    )
+    result = analyze(AnalyzeRequest(segments=[source]), MockOllama(['{"items":[]}']), "fixture")
+    assert len(result.items) == 1
+    assert "audio_perlu_konfirmasi" in result.items[0].reasons
+    assert all(not sentence.evidence_item_indexes for sentence in result.soap)
+
+
+def test_model_failure_keeps_only_verbatim_doctor_declaration_for_review() -> None:
+    source = segment(0, "Kami sudah melakukan transfusi trombosit.")
+    result = analyze(AnalyzeRequest(segments=[source]), MockOllama(["rusak"] * 3), "fixture")
+    assert result.low_quality and not result.manual
+    assert [(item.field, item.teks) for item in result.items] == [
+        ("tindakan", "transfusi trombosit")
+    ]

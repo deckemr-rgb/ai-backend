@@ -10,11 +10,30 @@ from pydantic import SecretStr
 
 from app.api.schemas import Mode
 from app.config import Settings
-from app.core.stt import STTEngine, STTError, decode_pcm
+from app.core.stt import STTEngine, STTError, decode_pcm, normalize_medical_terms
 from app.main import create_app
 from eval.run_stt import edit_distance, words
 
 KEY = "fixture-transkripsi-fiktif-2026"
+
+
+@pytest.mark.parametrize(
+    ("heard", "expected"),
+    [
+        ("Satu aksi oksigen 94%.", "Saturasi oksigen 94%."),
+        ("satu aksi di sembilan puluh enam persen", "saturasi di sembilan puluh enam persen"),
+        ("satu aksi 96%", "saturasi 96%"),
+        ("Satu aksi lagi.", "Satu aksi lagi."),
+        ("fase shock atau denggi sok sindrom", "fase syok atau Dengue Shock Syndrome"),
+        ("belum fase syok", "belum fase syok"),
+        (
+            "Terdapat asitas. Hasil tes darah belum keluar.",
+            "Terdapat asites. Hasil tes darah belum keluar.",
+        ),
+    ],
+)
+def test_normalize_medical_terms(heard: str, expected: str) -> None:
+    assert normalize_medical_terms(heard) == expected
 
 
 def local_settings(path: Path) -> Settings:
@@ -61,6 +80,7 @@ class FixtureWhisper:
         with wave.open(audio, "rb") as stream:
             assert (stream.getnchannels(), stream.getframerate()) == (1, 16000)
         assert vad_filter and "HbA1c" in initial_prompt and "amlodipin" in hotwords
+        assert "asites" in initial_prompt and "asites" in hotwords
         self.calls.append((language, beam_size, condition_on_previous_text))
         if self.fail:
             raise RuntimeError("teks fiktif yang tidak boleh tampil")
@@ -236,11 +256,14 @@ class RepeatWhisper(WordWhisper):
         ], None
 
 
-def test_consecutive_repeated_segments_are_dropped(tmp_path: Path) -> None:
+def test_raw_transcript_retains_repeated_measurement_at_a_new_time(tmp_path: Path) -> None:
     (tmp_path / "model.bin").write_bytes(b"fixture model fiktif")
     audio = make_wave(tmp_path / "fixture.wav", 5.0)
     engine = STTEngine(local_settings(tmp_path), lambda _path, _settings: RepeatWhisper())
-    assert [s.text for s in engine.transcribe(audio, "").segments] == [
+    recorded = engine.transcribe(audio, "").segments
+    assert recorded[0].raw_text == "Tensinya 158 per 96."
+    assert [s.text for s in recorded] == [
+        "Tensinya 158/96.",
         "Tensinya 158/96.",
         "Nadi 84.",
     ]
@@ -259,3 +282,60 @@ def test_near_duplicate_segments_are_detected() -> None:
     assert repeated(first, history)
     assert not repeated("Untuk amlodipin, saya naikkan jadi 10 mg.", history)
     assert not repeated("Ya.", [Segment(idx=0, start_ms=0, end_ms=1, text="Ya, dok.")])
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        (
+            "Dosis obat yang diminum setiap pagi adalah 5 mg.",
+            "Dosis obat yang diminum setiap pagi adalah 50 mg.",
+        ),
+        (
+            "Pasien mengatakan ada alergi setelah minum obat.",
+            "Pasien mengatakan tidak ada alergi setelah minum obat.",
+        ),
+        (
+            "Nyeri terasa terutama di bagian kaki kiri.",
+            "Nyeri terasa terutama di bagian kaki kanan.",
+        ),
+    ],
+)
+def test_similar_clinical_corrections_survive(before: str, after: str) -> None:
+    from app.api.schemas import Segment
+    from app.core.stt import repeated
+
+    assert not repeated(after, [Segment(idx=0, start_ms=0, end_ms=1000, text=before)])
+
+
+@pytest.mark.parametrize(
+    ("second", "expect_change"),
+    [
+        ("Saturasi oksigen 94%.", True),
+        ("Saturasi oksigen 99%.", False),
+        ("Satu aksi oksigen 94%.", False),
+    ],
+)
+def test_verification_never_adopts_different_number(
+    tmp_path: Path, second: str, expect_change: bool
+) -> None:
+    from app.core.stt import verify_medical_reading
+
+    class Readback(FixtureWhisper):
+        def transcribe(
+            self, audio: str | BinaryIO, **options: object
+        ) -> tuple[list[ModelSegment], None]:
+            assert not options["hotwords"] and not options["condition_on_previous_text"]
+            with wave.open(audio, "rb") as source:
+                assert source.getnframes() == 4000
+            return [ModelSegment(0, 0.5, second)], None
+
+    path = tmp_path / "fixture.wav"
+    make_wave(path, 1)
+    raw = "Satu aksi oksigen 94%."
+    candidate = "Saturasi oksigen 94%."
+    assert verify_medical_reading(Readback(), str(path), 0.25, 0.75, raw, candidate) == (
+        candidate if expect_change else raw,
+        "verified" if expect_change else "confirm",
+        second,
+    )

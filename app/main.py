@@ -27,6 +27,7 @@ from app.api.schemas import (
     AnalyzeRequest,
     AnalyzeResult,
     CodeRef,
+    CodeReference,
     CodeSystem,
     Mode,
     ModelStatus,
@@ -89,7 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def recognize_live(audio: bytes, mode: Mode) -> str:
         assert stt is not None
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(22):
                 await transcribe_slot.acquire()
         except TimeoutError:
             raise STTError("stt_busy", 503) from None
@@ -116,9 +117,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> Status:
         if stt is not None:
             tables = []
+            coverage = None
             if terminology is not None:
                 with suppress(sqlite3.Error):
                     tables = await asyncio.to_thread(terminology.status)
+                    coverage = await asyncio.to_thread(terminology.coverage)
             return Status(
                 reachable=True,
                 stt=stt.health(),
@@ -130,6 +133,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     status=llm.state if llm is not None else "unloaded",
                 ),
                 terminology=tables,
+                knowledge=coverage,
             )
         return provider.health()
 
@@ -141,12 +145,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             async def load_model() -> None:
                 async with transcribe_slot:
-                    if llm is not None:
-                        # Qwen dan Whisper bergantian di VRAM 8 GB; prime LLM lebih dulu
-                        # lalu muat Whisper untuk transkripsi berikutnya.
-                        await asyncio.to_thread(stt.unload)
+                    if llm is not None and llm.state != "unloaded":
                         with suppress(LLMError):
-                            await asyncio.to_thread(llm.prime)
+                            await asyncio.to_thread(llm.unload)
                     await asyncio.to_thread(stt.warmup)
 
             tasks.add_task(load_model)
@@ -258,7 +259,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 async with transcribe_slot:
                     if not fixture_terms:
                         await asyncio.to_thread(stt.unload)
-                    matches = await asyncio.to_thread(terminology.search, system, q, limit)
+                    matches = await asyncio.to_thread(terminology.manual_search, system, q, limit)
                 return [CodeRef(code=match.code, display=match.display) for match in matches]
             except (sqlite3.Error, LLMError):
                 raise HTTPException(503, "terminology_search_failed") from None
@@ -266,6 +267,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return (
             [entry] if needle in entry.display.casefold() or needle in entry.code.casefold() else []
         )
+
+    @router.get("/terminology/{system}/reference/{code}")
+    async def reference(system: CodeSystem, code: str) -> CodeReference:
+        if terminology is None:
+            raise HTTPException(503, "terminology_not_loaded")
+        try:
+            entry = await asyncio.to_thread(terminology.reference, system, code)
+        except sqlite3.Error:
+            raise HTTPException(503, "terminology_lookup_failed") from None
+        if entry is None:
+            raise HTTPException(404, "not_found")
+        return entry
 
     @router.get("/terminology/{system}/codes/{code}")
     async def lookup(system: CodeSystem, code: str) -> CodeRef:

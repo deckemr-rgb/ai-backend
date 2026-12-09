@@ -25,6 +25,8 @@ FRONTEND = ROOT / "FE-MEDVOICE"
         ("SOAPSentence", schemas.SOAPSentence),
         ("AnalyzeResult", schemas.AnalyzeResult),
         ("CodeRef", schemas.CodeRef),
+        ("CodeReference", schemas.CodeReference),
+        ("GuidelineExcerpt", schemas.GuidelineExcerpt),
         ("Status", schemas.Status),
     ],
 )

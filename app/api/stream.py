@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from itertools import takewhile
@@ -138,7 +139,8 @@ async def local_stream(
                 await finish(command.ch, utterance)
     except TimeoutError:
         await socket.close(code=1001)
-    except STTError:
+    except STTError as error:
+        logging.getLogger(__name__).warning("Pratinjau STT terhenti (%s)", error.code)
         await socket.send_json({"t": "error", "code": "stt_unavailable"})
         await socket.close(code=4503)
     except WebSocketDisconnect:

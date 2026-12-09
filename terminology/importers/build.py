@@ -2,7 +2,7 @@ import argparse
 import csv
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -26,6 +26,12 @@ CREATE TABLE entries (
     UNIQUE (system, code)
 );
 CREATE VIRTUAL TABLE entries_fts USING fts5(search_text, tokenize='unicode61');
+CREATE TABLE exact_terms (
+    system TEXT NOT NULL,
+    term TEXT NOT NULL,
+    entry_id INTEGER NOT NULL REFERENCES entries(id),
+    PRIMARY KEY (system, term, entry_id)
+) WITHOUT ROWID;
 """
 
 
@@ -36,6 +42,7 @@ class Entry:
     code: str
     display: str
     search_text: str
+    exact_terms: tuple[str, ...] = ()
 
 
 def read_entries(paths: list[Path], *, fixture: bool) -> list[Entry]:
@@ -64,7 +71,24 @@ def read_entries(paths: list[Path], *, fixture: bool) -> list[Entry]:
                     raise ValueError(f"Versi ganda untuk {system}")
                 label = f"CONTOH FIKTIF — {display}" if fixture else display
                 entries.append(
-                    Entry(system, version, code, label, normalize(f"{display} {aliases}"))
+                    Entry(
+                        system,
+                        version,
+                        code,
+                        label,
+                        normalize(f"{display} {aliases}"),
+                        ()
+                        if fixture
+                        else tuple(
+                            sorted(
+                                {
+                                    term
+                                    for value in [display, *aliases.split(";")]
+                                    if (term := normalize(value))
+                                }
+                            )
+                        ),
+                    )
                 )
     if not entries:
         raise ValueError("Berkas terminologi kosong")
@@ -88,7 +112,7 @@ def build(path: Path, entries: list[Entry], model: str, embedder: Embedder) -> N
                         dimension = dimension or len(vector)
                         if not dimension or len(vector) != dimension:
                             raise ValueError("Dimensi embedding terminologi tidak seragam")
-                        connection.execute(
+                        cursor = connection.execute(
                             """
                             INSERT INTO entries
                                 (system, version, code, display, search_text, embedding)
@@ -103,6 +127,10 @@ def build(path: Path, entries: list[Entry], model: str, embedder: Embedder) -> N
                                 encode_embedding(vector),
                             ),
                         )
+                        connection.executemany(
+                            "INSERT INTO exact_terms VALUES (?, ?, ?)",
+                            [(entry.system, term, cursor.lastrowid) for term in entry.exact_terms],
+                        )
                 connection.execute(
                     "INSERT INTO entries_fts(rowid, search_text) "
                     "SELECT id, search_text FROM entries"
@@ -115,15 +143,18 @@ def build(path: Path, entries: list[Entry], model: str, embedder: Embedder) -> N
 def main() -> None:
     parser = argparse.ArgumentParser(description="Bangun indeks SQLite dari terminologi berlisensi")
     parser.add_argument("--fixture", action="store_true", help="Pakai fixture berkode FAKE-")
+    parser.add_argument("--demo-icd", action="store_true", help="Pakai subset ICD untuk demo lokal")
     parser.add_argument("--input", action="append", type=Path, default=[])
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    if not args.fixture and not args.input:
-        parser.error("Pilih --fixture atau sediakan --input resmi dengan hak penggunaan")
+    if args.demo_icd and (args.fixture or args.input):
+        parser.error("--demo-icd memakai sumber tetap untuk demo lokal")
+    if not (args.fixture or args.demo_icd or args.input):
+        parser.error("Pilih --fixture, --demo-icd, atau --input resmi dengan hak penggunaan")
     if args.output.exists():
         parser.error("Pilih nama keluaran baru agar indeks aktif tidak tertimpa")
     embedder: Embedder
-    if args.fixture:
+    if args.fixture or args.demo_icd:
         model = FIXTURE_EMBEDDING
         embedder = FixtureEmbedder()
     else:
@@ -132,7 +163,18 @@ def main() -> None:
         model = ollama.identify()
         embedder = ollama
     inputs = args.input or [ROOT / "fixtures" / "codes_fiktif.csv"]
-    entries = read_entries(inputs, fixture=args.fixture)
+    if args.demo_icd:
+        subset = read_entries([ROOT / "fixtures" / "icd_demo_2010.csv"], fixture=False)
+        demo_versions = {item.system: item.version for item in subset}
+        entries = [
+            replace(item, version=demo_versions[item.system])
+            if item.system in demo_versions
+            else item
+            for item in read_entries(inputs, fixture=True)
+        ]
+        entries.extend(subset)
+    else:
+        entries = read_entries(inputs, fixture=args.fixture)
     build(args.output, entries, model, embedder)
     print(f"Indeks berisi {len(entries)} entri dengan model {model}")
 

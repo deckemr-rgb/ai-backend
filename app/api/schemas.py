@@ -3,6 +3,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Speaker = Literal["dokter", "pasien", "tidak_diketahui"]
+AudioReview = Literal["", "verified", "confirm"]
 Mode = Literal["", "1", "p", "r"]
 ClinicalField = Literal[
     "keluhan_utama",
@@ -46,6 +47,9 @@ class Contract(BaseModel):
 
 
 class Segment(Contract):
+    audio_review: AudioReview = ""
+    alternate_text: str = Field(default="", max_length=20_000)
+    raw_text: str | None = Field(default=None, max_length=20_000)
     idx: int = Field(ge=0)
     start_ms: int = Field(ge=0)
     end_ms: int = Field(ge=0)
@@ -101,6 +105,23 @@ class Missed(Contract):
     end_ms: int
 
 
+class GuidelineExcerpt(Contract):
+    quote: str
+    page: int
+    title: str
+    url: str
+    version: str
+
+
+class CodeReference(Contract):
+    title: str
+    notation: str
+    chapter: str
+    url: str
+    verified_at: str
+    guidelines: list[GuidelineExcerpt]
+
+
 class CodeRef(Contract):
     code: str
     display: str
@@ -133,6 +154,7 @@ class SOAPSentence(Contract):
 
 
 class AnalyzeResult(Contract):
+    extraction_error: str = ""
     model: str
     prompt_version: str
     attempts: int
@@ -160,7 +182,22 @@ class TerminologyStatus(Contract):
     count: int = Field(ge=0)
 
 
+class SourceCheck(Contract):
+    source: str
+    checked_at: str
+    status: str
+
+
+class KnowledgeCoverage(Contract):
+    source_checks: list[SourceCheck] = Field(default_factory=list)
+    verified_diagnoses: int
+    staged_pages: int
+    guidelines: int
+    catalog_verified_at: str
+
+
 class Status(Contract):
+    knowledge: KnowledgeCoverage | None = None
     reachable: bool
     stt: ModelStatus
     llm: ModelStatus

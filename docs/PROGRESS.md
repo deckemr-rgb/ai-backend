@@ -262,3 +262,63 @@ Gerbang anti-hafalan menolak tiga perubahan yang menolong skenario demo tetapi m
 ## P3a — uji suara manusia pertama (2026-11-20)
 
 Tiga sesi fiktif dengan suara pemilik proyek (skenario B Kirana, skenario A, FIKTIF-SR-01), satu mikrofon, disimpan di `D:\MedVoice-Tools\human-captures` (tidak di git). Temuan dibanding simulasi TTS: penutur tidak diketahui sehingga status keliru, bahasa santai ("gak", "dibanyakin"), kalimat Whisper terulang, nama pasien salah dengar ("Kirana" → "kiram tanya"), "pilek" → "pilak". Perbaikan dan buktinya di ADR 014. Belum dikerjakan: petunjuk nama pasien ke Whisper (mengubah kontrak Go↔AI), istilah lisan untuk hotword (perlu uji STT), dan kecepatan (sesi A ±3 menit audio: ±111 dtk dari Selesai sampai hasil). Satu sesi Kirana sempat 195 dtk karena jeda 70 dtk saat model bahasa mulai; putaran ulang ±60 dtk dan jeda itu tidak terulang.
+
+## Fine-tuning STT sintetis (24 November 2026)
+
+Eksperimen lokal pertama memakai [Whisper Small multibahasa](https://huggingface.co/openai/whisper-small/tree/973afd24965f72e36ca33b3055d56a652f456b4d) dan LoRA decoder. RTX 4060 Laptop GPU menjalankan satu epoch pada 18 kasus (244 klip, 122 langkah, loss rata-rata 1,515). Adapter memuat 589.824 parameter terlatih. Bobot dasar dibekukan. [Panduan dan perintah pelatihan](../training/README.md)
+
+| Ukuran | Validasi dasar → LoRA | Uji dasar → LoRA |
+| --- | --- | --- |
+| WER ternormalisasi | 33,00% → 23,75% | 33,23% → 26,79% |
+| WER ternormalisasi pada klip tanpa giliran berulang | 33,92% → 24,10% (47 klip) | 34,23% → 28,68% (45 klip) |
+| CER | 6,74% → 5,74% | 7,17% → 7,41% |
+| Angka terdeteksi | 22/34 → 27/34 | 17/37 → 16/37 |
+| Negasi terdeteksi | 99/129 → 117/129 | 90/119 → 103/119 |
+| Obat terdeteksi dari kamus MedVoice | tidak ada target | 0/4 → 0/4 |
+| Satuan terdeteksi | 1/2 → 1/2 | 2/4 → 2/4 |
+
+Validasi dan uji masing-masing berisi enam kasus TTS. Masing-masing memuat 48 dari 96 giliran yang sama dengan data latih setelah kapitalisasi dan tanda baca diabaikan. Evaluasi memakai batas segmen dari referensi dan audio campuran mono. 15 giliran yang lebih panjang dari batas klip disesuaikan temponya. Data belum ditinjau manusia. Pengaruh adapter pada suara manusia, rekaman utuh, dan keluaran SOAP belum diukur.
+
+Hasil lokal ada di `.local/stt-training/whisper-small-lora-v1/` (adapter dan `report.json`). Semua metrik akurasi pada set uji terulang persis setelah bobot Whisper dan adapter dimuat ulang dari disk. Penurunan WER pada set uji disertai kenaikan CER dan satu angka lebih sedikit dikenali. Adapter tetap menjadi artefak eksperimen lokal. Ruff, mypy backend, dan 155 tes backend lulus dengan cakupan `app/core` 94,68%.
+
+## Studio Latihan lokal (24 November 2026)
+
+Demo native aktif pada port 5189 dan Studio Latihan pada port loopback 5190. Studio menyediakan tiga skenario fiktif, mikrofon atau unggah audio, draf Whisper, pemutaran segmen, koreksi waktu dan teks, serta persetujuan sebelum masuk data latih. Run menyimpan salinan manifest dari rekaman yang sudah disetujui dan menggunakan partisi validasi/uji sintetis sebelumnya. [Panduan Studio](../training/README.md)
+
+Edge pada lebar 375 piksel melewati pemeriksaan persetujuan, perekaman dengan mikrofon simulasi, draf dengan Whisper lokal, penyuntingan, dan persetujuan. Unggah WAV, permintaan rentang byte untuk pemutaran, penolakan waktu segmen terbalik, serta penolakan run kedua ketika pelatihan sedang berlangsung juga lulus. Ruff, mypy backend, dan 155 tes backend lulus. Mikrofon fisik belum diuji.
+
+Run QA terisolasi di `.local/roleplay-qa/` selesai dalam 216,6 detik dan menghasilkan bobot adapter serta laporan. Satu klip sintetis dari mikrofon simulasi masuk jalur data latih rekaman, sehingga jumlah klip latih 245 dan partisi validasi/uji tetap enam kasus masing-masing. WER uji sintetis 33,23% → 33,35% pada uji alur ini. Studio pengguna tetap kosong dan kedua layanan lokal siap.
+
+### Fine-tuning di dalam MedVoice
+
+Alur rekam simulasi, draf Whisper, review, dan pelatihan dipindah ke menu **Fine-tuning** di MedVoice lokal. Halaman Studio mandiri dihentikan. API loopback memeriksa token akun dokter demo melalui Go, termasuk saat audio diputar. Folder rekaman, hasil, dan riwayat pelatihan tetap dipakai oleh halaman MedVoice.
+
+Verifikasi Edge mencakup login dokter demo, tiga skenario, riwayat hasil GPU sebelumnya, mikrofon simulasi, draf Whisper lokal, koreksi, dan persetujuan di lebar 375 piksel. Uji rekaman memakai penyimpanan QA terisolasi. API tanpa login menghasilkan HTTP 401. Lima tes dan build frontend lulus.
+
+### Saturasi, fase syok, dan contoh kode ICD
+
+Whisper lokal menghasilkan `Saturasi oksigen 94%`, `fase syok`, dan `Dengue Shock Syndrome` pada audio eSpeak fiktif. Koreksi `satu aksi` memerlukan konteks oksigen atau pengukuran persen. Uji analisis terpisah memakai kutipan dokter dan menghasilkan saturasi pada tanda vital serta dua pernyataan syok pada diagnosis. Uji audio belum memakai rekaman simulasi manusia tersebut.
+
+Sesi demo `SIMULASI-ICD-DENGUE-2010` tampil di ringkasan MedVoice dengan lima kode final ICD-10 dan lima ICD-9-CM. Kesepuluh kode juga lolos pencarian lewat frontend lokal. Kode baru bersifat pilihan dokter pada konsultasi lain. [Daftar kode](../terminology/fixtures/icd_demo_2010.csv)
+
+Ruff, mypy, 164 tes Python, tes paket konsultasi Go, dan pemeriksaan kedua panel di Edge lulus.
+
+### Pengisian otomatis diagnosis ICD-10
+
+Indeks baru mencatat nama dan sinonim tepat per kode. Diagnosis yang dinyatakan dokter dapat terisi otomatis bila kutipannya mendukung istilah yang cocok dengan satu entri. Saran hasil pencarian biasa tetap perlu dipilih dokter.
+
+Sesi Manual dengan mikrofon simulasi menghasilkan A91 otomatis untuk Dengue Shock Syndrome. Uji Edge dilanjutkan dengan mengosongkan kode, memilih D69.6 sementara untuk memeriksa kontrol edit, mengembalikan A91, dan memeriksa A91 pada ringkasan pengiriman internal. Ruff, mypy, 165 tes Python, dan lima tes frontend lulus.
+
+### Pengisian otomatis tindakan ICD-9-CM
+
+Kode tindakan mengikuti satu kecocokan tepat pada katalog dan memerlukan bukti bahwa dokter menyatakan tindakan yang sama sudah dilakukan. Rencana, negasi, riwayat, pertanyaan, dan penanda selesai yang merujuk pada tindakan lain tidak mengisi kode otomatis.
+
+Uji Edge dengan mikrofon simulasi menghasilkan 99.05 di Kode Terminologi dan ringkasan setelah persetujuan tanpa klik Terima terpisah. Uji API dengan aturan penanda selesai yang diperketat juga menghasilkan 99.05. Ruff, mypy, 166 tes Python, dan pengulangan enam tes terminologi lulus.
+
+## 26 November 2026 — pengujian awal V2 lokal
+
+Impor WHO dan CMS 2010, staging PNPK dengue, perbandingan transkrip, pemeriksaan ulang segmen dan review kode berjalan pada stack native. Enam audio uji sintetis menghasilkan WER 51,74% pada putaran terakhir. Satu sesi transfusi sintetis berhasil melalui review dan pengiriman internal setelah fallback ekstraksi diperbaiki. [Perubahan](implementation-changelog.md) · [Validasi](clinical-validation-report.md) · [Prasyarat produksi](known-limitations.md).
+
+## 10 Desember 2026 — verifikasi sebelum commit
+
+Ruff check, ruff format, mypy (56 berkas), dan 186 tes Python lulus dengan cakupan 91,53%. Di BE-MEDVOICE, `go vet` dan `go test ./...` lulus. Build Vite FE-MEDVOICE lulus memakai dependensi demo `fe-deps-1ee44a5` di salinan sementara, karena `node_modules` di folder FE tidak memuat Vite. `make` belum terpasang di mesin ini, jadi perintah di Makefile dijalankan langsung. Demo native di port 5189 sudah dicek menjawab HTTP 200. Uji ujung ke ujung dengan audio belum diulang.

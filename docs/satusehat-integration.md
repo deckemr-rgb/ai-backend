@@ -1,0 +1,5 @@
+# Interoperabilitas SATUSEHAT
+
+Adapter Go saat ini membangun Bundle transaction dengan Composition dan Condition dari SOAP yang disetujui. Faskes/SIMRS menyediakan referensi Patient, Encounter, Practitioner dan Organization. Builder menolak referensi wajib yang kosong dan kode fixture. Pada demo, persistensi dan pengiriman internal memakai adapter internal lokal.
+
+Dalam profil rawat jalan, kaji Procedure untuk tindakan yang benar-benar terlaksana dan ServiceRequest untuk permintaan sesuai use case. Perlu validasi identitas, binding terminologi, profil dan waktu aktual sebelum membangun payload produksi. KFA, LOINC, SNOMED CT, alergi, hasil diagnostik dan obat memiliki binding tersendiri. Pengujian sandbox membutuhkan kredensial organisasi dan identitas uji. Tidak ada transaksi eksternal dalam pengujian ini. [Panduan rawat jalan](https://satusehat.kemkes.go.id/platform/docs/id/interoperability/rme-rawat-jalan/) | [Endpoint sandbox](https://satusehat.kemkes.go.id/platform/docs/id/postman-workshop/endpoint-information/)

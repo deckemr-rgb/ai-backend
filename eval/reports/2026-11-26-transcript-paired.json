@@ -1,0 +1,50 @@
+[
+  {
+    "id": "FIKTIF-PD-09",
+    "model": "large-v3-turbo@e76620f83d5f",
+    "words": 408,
+    "previous_edits": 292,
+    "current_edits": 291,
+    "stt_seconds": 9.97
+  },
+  {
+    "id": "FIKTIF-PD-10",
+    "model": "large-v3-turbo@e76620f83d5f",
+    "words": 409,
+    "previous_edits": 325,
+    "current_edits": 317,
+    "stt_seconds": 6.08
+  },
+  {
+    "id": "FIKTIF-AN-09",
+    "model": "large-v3-turbo@e76620f83d5f",
+    "words": 412,
+    "previous_edits": 165,
+    "current_edits": 160,
+    "stt_seconds": 11.42
+  },
+  {
+    "id": "FIKTIF-AN-10",
+    "model": "large-v3-turbo@e76620f83d5f",
+    "words": 408,
+    "previous_edits": 278,
+    "current_edits": 272,
+    "stt_seconds": 6.97
+  },
+  {
+    "id": "FIKTIF-SR-09",
+    "model": "large-v3-turbo@e76620f83d5f",
+    "words": 436,
+    "previous_edits": 105,
+    "current_edits": 105,
+    "stt_seconds": 25.62
+  },
+  {
+    "id": "FIKTIF-SR-10",
+    "model": "large-v3-turbo@e76620f83d5f",
+    "words": 428,
+    "previous_edits": 153,
+    "current_edits": 149,
+    "stt_seconds": 16.75
+  }
+]

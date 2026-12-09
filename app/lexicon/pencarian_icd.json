@@ -1,0 +1,14 @@
+{
+  "_usage": "Query expansion for manual terminology search. Never substitute into the transcript or confirm a diagnosis.",
+  "darah tinggi": "hypertension",
+  "hipertensi": "hypertension",
+  "sakit gula": "diabetes mellitus",
+  "diabetes melitus": "diabetes mellitus",
+  "sesak napas": "dyspnoea",
+  "dispnea": "dyspnoea",
+  "jantung berdebar": "palpitations",
+  "kencing berdarah": "haematuria",
+  "batuk darah": "haemoptysis",
+  "sakit saat kencing": "dysuria",
+  "telinga berdenging": "tinnitus"
+}

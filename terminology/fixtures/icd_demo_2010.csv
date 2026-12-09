@@ -1,0 +1,11 @@
+system,version,code,display,aliases
+ICD10,2010-demo-subset,A91,Demam berdarah dengue,Dengue haemorrhagic fever; dengue shock syndrome; sindrom syok dengue; DBD
+ICD10,2010-demo-subset,D69.6,Trombositopenia tidak spesifik,Thrombocytopenia unspecified; trombositopenia
+ICD10,2010-demo-subset,E86,Deplesi volume,Volume depletion; hipovolemia; dehidrasi
+ICD10,2010-demo-subset,J90,Efusi pleura yang tidak diklasifikasikan di tempat lain,Pleural effusion not elsewhere classified; efusi pleura
+ICD10,2010-demo-subset,R18,Asites,Ascites; asites
+ICD9CM,2010-demo-subset,38.93,Kateterisasi vena yang tidak diklasifikasikan di tempat lain,Venous catheterization not elsewhere classified; pemasangan kateter vena perifer
+ICD9CM,2010-demo-subset,89.65,Pengukuran gas darah arteri sistemik,Measurement of systemic arterial blood gases; analisis gas darah arteri; AGD arteri
+ICD9CM,2010-demo-subset,93.96,Pemberian oksigen lain,Other oxygen enrichment; terapi oksigen; oksigen melalui kanula nasal
+ICD9CM,2010-demo-subset,99.05,Transfusi trombosit,Transfusion of platelets; transfusi trombosit
+ICD9CM,2010-demo-subset,99.18,Injeksi atau infus elektrolit,Injection or infusion of electrolytes; infus elektrolit; infus kristaloid; injeksi atau infus elektrolit melalui pembuluh darah vena; infus elektrolit melalui pembuluh darah vena

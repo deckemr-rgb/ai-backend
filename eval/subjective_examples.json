@@ -1,0 +1,27 @@
+[
+  {
+    "case": "chat_1",
+    "segments": [
+      "10 tahun sebelum masuk rumah sakit",
+      "Pasien mengeluhkan sesak napas dan batuk produktif dengan dahak putih keruh. Keluhan makin sering dalam 3–4 bulan terakhir. Sesak memberat saat berlari. Terbangun malam karena sesak (-), darah (-), demam (-), pilek (-), penurunan berat badan (-).",
+      "Pasien merokok sejak usia 20-an hingga 3 bungkus per hari dan pernah didiagnosis PPOK. Sejak remaja sesak hilang timbul saat terkena debu atau dingin dan cepat membaik.",
+      "2 hari sebelum masuk rumah sakit",
+      "Demam menggigil pada malam hari. Nyeri kepala (-), batuk (-), pilek (-), nyeri saat berkemih (-), nyeri telan (-), pegal-pegal (-), nyeri perut (-). Tidak minum obat untuk demam. Obat PPOK rutin tiga kali sehari, nama tidak ingat.",
+      "1 hari sebelum masuk rumah sakit",
+      "Sesak memberat dan batuk kering lebih sering, disertai nyeri perut atas saat batuk. Paparan debu (-), aktivitas berlebih (-), nyeri dada (-), sesak saat berbaring (-), bengkak (-), mual muntah (-). Ventolin meredakan sesak sesaat. Sesak kembali saat batuk, mengganggu tidur dan tidak membaik dengan duduk."
+    ],
+    "reference": "Sesak memberat sejak satu hari sebelum masuk RS, disertai batuk kering lebih sering dan nyeri perut atas saat batuk. Ventolin hanya meredakan sesak sesaat. Malam hari sulit tidur karena sesak, tanpa perbaikan saat duduk. Dua hari sebelumnya demam menggigil. Riwayat PPOK dengan sesak saat aktivitas dan batuk berdahak yang makin sering dalam 3–4 bulan terakhir. Merokok hingga 3 bungkus/hari. Obat PPOK rutin tiga kali sehari, nama tidak diingat."
+  },
+  {
+    "case": "chat_2",
+    "segments": [
+      "5 hari sebelum masuk rumah sakit",
+      "Jempol kaki kiri luka, bengkak dan kemerahan, tanpa trauma. Luka rutin dibersihkan. Pasien mengatakan dokter mendiagnosis diabetes melitus. Pasien lupa kadar gula darah. Metformin diminum pagi, siang dan sore, glimepiride pagi.",
+      "2 hari sebelum masuk rumah sakit",
+      "Luka pecah mengeluarkan cairan putih berbau tidak sedap, dasar luka putih kekuningan. Tidak demam atau berdarah. Makan dan minum berkurang. Mual muntah (-), BAB BAK dalam batas normal, nyeri perut (-), begah (-).",
+      "Hari masuk rumah sakit",
+      "Pasien datang ke IGD setelah terbangun dini hari untuk BAK dan tidak bisa bergerak dari kasur. Penurunan kesadaran (-), pusing hebat (-), kelemahan satu sisi (-), bicara pelo (-), mual muntah (-), kram otot (-)."
+    ],
+    "reference": "Datang ke IGD karena sejak dini hari tidak dapat bergerak dari kasur. Tidak ada penurunan kesadaran, kelemahan satu sisi, atau bicara pelo. Sejak lima hari sebelum masuk RS, jempol kaki kiri luka, merah dan bengkak. Dua hari sebelum masuk, luka pecah dengan cairan putih berbau dan asupan berkurang, tanpa demam. Menurut pasien, diabetes baru didiagnosis lima hari sebelumnya. Metformin diminum tiga kali sehari dan glimepiride setiap pagi."
+  }
+]

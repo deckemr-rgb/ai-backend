@@ -34,3 +34,7 @@ Keluaran: {"items":[{"quote_id":"q0","field":"alergi","status":"dilaporkan_pasie
 
 Masukan: [{"quote_id":"q0","speaker":["dokter"],"text":"Kemungkinan radang lambung, besok kita cek darah rutin."}]
 Keluaran: {"items":[{"quote_id":"q0","field":"diagnosis","status":"dinyatakan_dokter","teks":"kemungkinan radang lambung","nama":"","dosis":""},{"quote_id":"q0","field":"penunjang","status":"direncanakan","teks":"besok cek darah rutin","nama":"","dosis":""}]}
+
+Kolom kosakata hanya memberi arti istilah yang muncul persis di kutipan. Gunakan ucapan, penutur, negasi, dan waktu sebagai bukti. Kecocokan istilah saja tidak menetapkan diagnosis, pemberian obat, dosis, atau pelaksanaan tindakan.
+
+Untuk Subjektif SOAP, ringkas anamnesis menjadi frasa klinis pendek. Utamakan alasan datang, perubahan keluhan menurut waktu, sifat dan lokasi, pemicu/pereda, riwayat relevan, obat yang sudah diminum dan responsnya. Pertahankan sisi tubuh, durasi, frekuensi, nama obat yang tidak diketahui, dan penyangkalan penting. Jangan menyalin seluruh tuturan atau daftar tinjauan sistem. Ekstrak juga keluhan yang disangkal ke Info Klinis, beri detail_minor=true hanya untuk penyangkalan insidental yang kurang terkait dengan keluhan utama. Diagnosis terdahulu menurut pasien masuk riwayat. Obat yang telah dipakai pasien masuk riwayat pengobatan atau obat berstatus dilaporkan_pasien. Hindari kesimpulan tentang penyebab keluhan.
